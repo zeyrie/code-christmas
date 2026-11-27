@@ -1,0 +1,1016 @@
+openapi: 3.0.3
+info:
+  title: Secret Santa API
+  version: 0.1.0
+  description: |
+    API for the Secret Santa iOS and Android apps.
+    Behaviour is specified in docs/spec.md; keep both in sync.
+
+    Errors use RFC 9457 `application/problem+json` with a machine-readable `code`.
+servers:
+  - url: https://api.example.com/v1
+    description: Production (domain TBD)
+  - url: http://localhost:8080/v1
+    description: Local development
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: Health
+    description: Liveness.
+  - name: Auth
+    description: Sign in with Apple, Google, or magic email link; token refresh.
+  - name: Me
+    description: The current user's profile, onboarding, and account deletion.
+  - name: Devices
+    description: Push notification tokens.
+  - name: Groups
+    description: Gift exchange groups.
+  - name: Invites
+    description: Previewing and joining a group by invite code.
+  - name: JoinRequests
+    description: Requests to join an already-drawn group, decided by the organizer.
+  - name: Members
+    description: Group membership.
+  - name: Wishlists
+    description: My wishlist. A giftee's wishlist comes with the assignment.
+  - name: Exclusions
+    description: Pairs that must not be matched (organizer only).
+  - name: Draw
+    description: Running and resetting the draw, and seeing my giftee.
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Liveness check
+      security: []
+      responses:
+        "204":
+          description: Server is up.
+
+  # ---------------------------------------------------------------- Auth
+  /auth/apple:
+    post:
+      tags: [Auth]
+      operationId: signInWithApple
+      summary: Sign in with Apple (iOS)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AppleSignInRequest" }
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /auth/google:
+    post:
+      tags: [Auth]
+      operationId: signInWithGoogle
+      summary: Sign in with Google (iOS, Android)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GoogleSignInRequest" }
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /auth/email/start:
+    post:
+      tags: [Auth]
+      operationId: startEmailSignIn
+      summary: Send a magic link and code
+      description: |
+        Always returns 202 for a well-formed email, whether or not an account exists.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmailStartRequest" }
+      responses:
+        "202":
+          description: If the address is valid, an email is on its way.
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /auth/email/verify:
+    post:
+      tags: [Auth]
+      operationId: verifyEmailSignIn
+      summary: Redeem a magic link token or a code
+      description: |
+        Send either `token` (from the link) or `email` + `code`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmailVerifyRequest" }
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshTokens
+      summary: Rotate the refresh token and get a new access token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RefreshRequest" }
+      responses:
+        "200":
+          description: New token pair. The submitted refresh token is now invalid.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenPair" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: Revoke the current session
+      responses:
+        "204":
+          description: Session revoked.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # ---------------------------------------------------------------- Me
+  /me:
+    get:
+      tags: [Me]
+      operationId: getMe
+      summary: Current user and onboarding status
+      responses:
+        "200":
+          description: The current user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    patch:
+      tags: [Me]
+      operationId: updateMe
+      summary: Update display name and/or accept terms
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateMeRequest" }
+      responses:
+        "200":
+          description: Updated user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    delete:
+      tags: [Me]
+      operationId: deleteMe
+      summary: Permanently delete the account
+      description: Applies leave rules to every group, revokes Apple tokens, deletes all data.
+      responses:
+        "204":
+          description: Account deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # ---------------------------------------------------------------- Devices
+  /devices:
+    put:
+      tags: [Devices]
+      operationId: registerDevice
+      summary: Register or refresh a push token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceRegistration" }
+      responses:
+        "204":
+          description: Registered.
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /devices/{token}:
+    delete:
+      tags: [Devices]
+      operationId: unregisterDevice
+      summary: Unregister a push token
+      parameters:
+        - $ref: "#/components/parameters/DeviceToken"
+      responses:
+        "204":
+          description: Unregistered (also returned if the token was unknown).
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # ---------------------------------------------------------------- Groups
+  /groups:
+    get:
+      tags: [Groups]
+      operationId: listGroups
+      summary: Groups I belong to
+      responses:
+        "200":
+          description: My groups, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GroupList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Groups]
+      operationId: createGroup
+      summary: Create a group; the caller becomes organizer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GroupInput" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /groups/{groupId}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      tags: [Groups]
+      operationId: getGroup
+      summary: Group detail
+      responses:
+        "200":
+          description: The group.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Groups]
+      operationId: updateGroup
+      summary: Replace group details (organizer)
+      description: Full replacement; omitting `description` or `budget` clears it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GroupInput" }
+      responses:
+        "200":
+          description: Updated group.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [Groups]
+      operationId: deleteGroup
+      summary: Delete the group (organizer)
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /groups/{groupId}/invite-code:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    post:
+      tags: [Groups]
+      operationId: rotateInviteCode
+      summary: Replace the invite code (organizer)
+      responses:
+        "200":
+          description: Group with the new invite code.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ---------------------------------------------------------------- Invites
+  /invites/{code}:
+    parameters:
+      - $ref: "#/components/parameters/InviteCode"
+    get:
+      tags: [Invites]
+      operationId: previewInvite
+      summary: Preview a group before joining
+      responses:
+        "200":
+          description: Group preview.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InvitePreview" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /invites/{code}/join:
+    parameters:
+      - $ref: "#/components/parameters/InviteCode"
+    post:
+      tags: [Invites]
+      operationId: joinGroup
+      summary: Join an open group, or request to join a drawn group
+      description: |
+        Open group: the caller becomes a member (200).
+        Drawn group: a join request is created for the organizer to decide (202).
+        Idempotent in both cases.
+      responses:
+        "200":
+          description: Joined.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "202":
+          description: Join request pending the organizer's decision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JoinRequestStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  # ---------------------------------------------------------------- Join requests
+  /groups/{groupId}/join-requests:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      tags: [JoinRequests]
+      operationId: listJoinRequests
+      summary: Pending join requests (organizer)
+      responses:
+        "200":
+          description: Pending requests, oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JoinRequestList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /groups/{groupId}/join-requests/{userId}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/UserId"
+    delete:
+      tags: [JoinRequests]
+      operationId: declineJoinRequest
+      summary: Decline a join request (organizer)
+      responses:
+        "204":
+          description: Declined; the requester is notified.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /groups/{groupId}/join-requests/{userId}/approve:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/UserId"
+    post:
+      tags: [JoinRequests]
+      operationId: approveJoinRequest
+      summary: Approve a join request by inserting the newcomer or redrawing (organizer)
+      description: |
+        `insert`: picks a random X → Y with X → N and N → Y allowed and makes it X → N → Y.
+        Only X's giftee changes. Fails with `insertion_infeasible` if no such X exists.
+        `redraw`: full draw over all members plus the newcomer.
+        On any failure nothing changes and the request stays pending.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ApproveJoinRequest" }
+      responses:
+        "200":
+          description: Approved; the newcomer is now a member with a giftee.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+
+  # ---------------------------------------------------------------- Members
+  /groups/{groupId}/members:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      tags: [Members]
+      operationId: listMembers
+      summary: List members
+      responses:
+        "200":
+          description: Members ordered by join time.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemberList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /groups/{groupId}/members/{userId}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/UserId"
+    delete:
+      tags: [Members]
+      operationId: removeMember
+      summary: Remove a member (organizer) or leave (self)
+      description: |
+        In a drawn group this triggers assignment repair (spec §6.4).
+        The organizer cannot remove themselves (`organizer_cannot_leave`).
+      responses:
+        "204":
+          description: Removed.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ---------------------------------------------------------------- Wishlists
+  /groups/{groupId}/wishlist:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      tags: [Wishlists]
+      operationId: getMyWishlist
+      summary: My wishlist
+      description: Other members' wishlists are never readable here; a giftee's comes with the assignment.
+      responses:
+        "200":
+          description: My wishlist (possibly empty).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Wishlist" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Wishlists]
+      operationId: replaceMyWishlist
+      summary: Replace my wishlist
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WishlistInput" }
+      responses:
+        "200":
+          description: Saved wishlist.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Wishlist" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ---------------------------------------------------------------- Exclusions
+  /groups/{groupId}/exclusions:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      tags: [Exclusions]
+      operationId: listExclusions
+      summary: List exclusions (organizer)
+      responses:
+        "200":
+          description: Exclusion pairs, plus whether the group can currently be drawn.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExclusionsResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Exclusions]
+      operationId: replaceExclusions
+      summary: Replace exclusions (organizer, open groups only)
+      description: |
+        Pairs are symmetric; duplicates and reversed duplicates are merged.
+        Exclusions are saved even when they make the draw impossible; `drawCheck` then
+        reports the problems so the organizer can fix them before drawing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExclusionList" }
+      responses:
+        "200":
+          description: Saved exclusions, plus whether the group can currently be drawn.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExclusionsResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ---------------------------------------------------------------- Draw
+  /groups/{groupId}/draw:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    post:
+      tags: [Draw]
+      operationId: drawGroup
+      summary: Run the draw (organizer)
+      responses:
+        "200":
+          description: Drawn. Assignments are never included.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+    delete:
+      tags: [Draw]
+      operationId: resetDraw
+      summary: Reset the draw (organizer)
+      description: Deletes all assignments; pending join requests become members.
+      responses:
+        "200":
+          description: Group is open again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /groups/{groupId}/assignment:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      tags: [Draw]
+      operationId: getMyAssignment
+      summary: Who I am buying for, with their wishlist
+      responses:
+        "200":
+          description: My giftee and their wishlist.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Assignment" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    GroupId:
+      name: groupId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    InviteCode:
+      name: code
+      in: path
+      required: true
+      description: 8-character Crockford base32 code, case-insensitive.
+      schema: { type: string, minLength: 8, maxLength: 8 }
+    DeviceToken:
+      name: token
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 4096 }
+
+  responses:
+    BadRequest:
+      description: "Invalid input (`validation_failed`)."
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Unauthorized:
+      description: "Missing, invalid, or expired credentials (`unauthenticated`, `token_expired`)."
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Forbidden:
+      description: "Not allowed (`forbidden`, `onboarding_required`, `account_suspended`)."
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    NotFound:
+      description: "Not found, or not visible to the caller (`not_found`)."
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Conflict:
+      description: |
+        State conflict (`group_not_open`, `group_not_drawn`, `group_archived`, `group_full`,
+        `already_member`, `organizer_cannot_leave`, `would_drop_below_minimum`).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Unprocessable:
+      description: |
+        Semantically impossible (`draw_infeasible` with `drawProblems`, `insertion_infeasible`).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    TooManyRequests:
+      description: "Rate limited (`rate_limited`). See `Retry-After`."
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying.
+          schema: { type: integer }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+
+  schemas:
+    # ------------------------------------------------------------ Errors
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, description: "URI identifying the problem type." }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code:
+          type: string
+          description: Machine-readable error code (see spec §11).
+          example: draw_infeasible
+        drawProblems:
+          type: array
+          description: Set for `draw_infeasible`.
+          items: { $ref: "#/components/schemas/DrawProblem" }
+        errors:
+          type: array
+          description: Field errors for `validation_failed`.
+          items: { $ref: "#/components/schemas/FieldError" }
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field: { type: string, example: name }
+        message: { type: string }
+
+    # ------------------------------------------------------------ Auth
+    AppleSignInRequest:
+      type: object
+      required: [identityToken, authorizationCode, nonce]
+      properties:
+        identityToken: { type: string }
+        authorizationCode: { type: string }
+        nonce: { type: string, description: Raw nonce whose SHA-256 was sent to Apple. }
+        givenName: { type: string, maxLength: 100 }
+        familyName: { type: string, maxLength: 100 }
+    GoogleSignInRequest:
+      type: object
+      required: [idToken]
+      properties:
+        idToken: { type: string }
+    EmailStartRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+    EmailVerifyRequest:
+      type: object
+      description: Provide `token`, or both `email` and `code`.
+      properties:
+        token: { type: string }
+        email: { type: string, format: email, maxLength: 254 }
+        code: { type: string, pattern: "^[0-9]{6}$" }
+    RefreshRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken: { type: string }
+    TokenPair:
+      type: object
+      required: [accessToken, refreshToken, accessTokenExpiresIn]
+      properties:
+        accessToken: { type: string }
+        refreshToken: { type: string }
+        accessTokenExpiresIn:
+          type: integer
+          description: Seconds until the access token expires.
+          example: 900
+    AuthResponse:
+      type: object
+      required: [tokens, user, isNewUser]
+      properties:
+        tokens: { $ref: "#/components/schemas/TokenPair" }
+        user: { $ref: "#/components/schemas/Me" }
+        isNewUser: { type: boolean }
+
+    # ------------------------------------------------------------ Me
+    AuthProvider:
+      type: string
+      enum: [apple, google, email]
+    Me:
+      type: object
+      required: [id, needsOnboarding, currentTermsVersion, providers]
+      properties:
+        id: { type: string, format: uuid }
+        displayName: { type: string, minLength: 1, maxLength: 50 }
+        email: { type: string, format: email }
+        acceptedTermsVersion: { type: integer }
+        currentTermsVersion: { type: integer }
+        needsOnboarding:
+          type: boolean
+          description: True when displayName is missing or terms are not accepted at the current version.
+        providers:
+          type: array
+          items: { $ref: "#/components/schemas/AuthProvider" }
+    UpdateMeRequest:
+      type: object
+      properties:
+        displayName: { type: string, minLength: 1, maxLength: 50 }
+        acceptedTermsVersion: { type: integer }
+
+    # ------------------------------------------------------------ Devices
+    DeviceRegistration:
+      type: object
+      required: [platform, token]
+      properties:
+        platform:
+          type: string
+          enum: [ios, android]
+        token: { type: string, minLength: 1, maxLength: 4096 }
+        appVersion: { type: string, maxLength: 32 }
+
+    # ------------------------------------------------------------ Groups
+    GroupState:
+      type: string
+      enum: [open, drawn, archived]
+    MemberRole:
+      type: string
+      enum: [organizer, member]
+    Budget:
+      type: object
+      required: [amountMinor, currency]
+      properties:
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Amount in minor units (e.g. cents).
+          example: 2500
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+          description: ISO 4217 code.
+          example: EUR
+    GroupInput:
+      type: object
+      required: [name, exchangeDate]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        description: { type: string, maxLength: 1000 }
+        budget: { $ref: "#/components/schemas/Budget" }
+        exchangeDate: { type: string, format: date }
+    Group:
+      type: object
+      required: [id, name, exchangeDate, state, myRole, organizer, memberCount, inviteCode, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        budget: { $ref: "#/components/schemas/Budget" }
+        exchangeDate: { type: string, format: date }
+        state: { $ref: "#/components/schemas/GroupState" }
+        myRole: { $ref: "#/components/schemas/MemberRole" }
+        organizer: { $ref: "#/components/schemas/Member" }
+        memberCount: { type: integer }
+        inviteCode: { type: string }
+        createdAt: { type: string, format: date-time }
+        drawnAt: { type: string, format: date-time }
+    GroupList:
+      type: object
+      required: [groups]
+      properties:
+        groups:
+          type: array
+          items: { $ref: "#/components/schemas/Group" }
+
+    # ------------------------------------------------------------ Invites
+    InvitePreview:
+      type: object
+      required: [groupName, organizerName, memberCount, exchangeDate, state, myStatus]
+      properties:
+        groupName: { type: string }
+        organizerName: { type: string }
+        memberCount: { type: integer }
+        exchangeDate: { type: string, format: date }
+        state: { $ref: "#/components/schemas/GroupState" }
+        myStatus:
+          type: string
+          enum: [none, pending, member]
+          description: "`pending`: I have a join request waiting for the organizer."
+    JoinRequestStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [pending]
+
+    # ------------------------------------------------------------ Join requests
+    JoinRequest:
+      type: object
+      required: [userId, displayName, requestedAt]
+      properties:
+        userId: { type: string, format: uuid }
+        displayName: { type: string }
+        requestedAt: { type: string, format: date-time }
+    JoinRequestList:
+      type: object
+      required: [requests]
+      properties:
+        requests:
+          type: array
+          items: { $ref: "#/components/schemas/JoinRequest" }
+    ApproveJoinRequest:
+      type: object
+      required: [mode]
+      properties:
+        mode:
+          type: string
+          enum: [insert, redraw]
+        excludedUserIds:
+          type: array
+          maxItems: 29
+          description: Existing members the newcomer must not be paired with; added to the group's exclusions.
+          items: { type: string, format: uuid }
+
+    # ------------------------------------------------------------ Members
+    Member:
+      type: object
+      required: [userId, displayName, role, joinedAt]
+      properties:
+        userId: { type: string, format: uuid }
+        displayName: { type: string }
+        role: { $ref: "#/components/schemas/MemberRole" }
+        joinedAt: { type: string, format: date-time }
+    MemberList:
+      type: object
+      required: [members]
+      properties:
+        members:
+          type: array
+          items: { $ref: "#/components/schemas/Member" }
+
+    # ------------------------------------------------------------ Wishlists
+    WishlistItem:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        url: { type: string, format: uri, maxLength: 2000 }
+        note: { type: string, maxLength: 500 }
+    WishlistInput:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          description: Order is preserved.
+          items: { $ref: "#/components/schemas/WishlistItem" }
+    Wishlist:
+      type: object
+      required: [userId, items]
+      properties:
+        userId: { type: string, format: uuid }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/WishlistItem" }
+        updatedAt: { type: string, format: date-time }
+
+    # ------------------------------------------------------------ Exclusions
+    Exclusion:
+      type: object
+      required: [userA, userB]
+      description: Symmetric; neither may be assigned to the other.
+      properties:
+        userA: { type: string, format: uuid }
+        userB: { type: string, format: uuid }
+    ExclusionList:
+      type: object
+      required: [exclusions]
+      properties:
+        exclusions:
+          type: array
+          items: { $ref: "#/components/schemas/Exclusion" }
+
+    ExclusionsResponse:
+      type: object
+      required: [exclusions, drawCheck]
+      properties:
+        exclusions:
+          type: array
+          items: { $ref: "#/components/schemas/Exclusion" }
+        drawCheck: { $ref: "#/components/schemas/DrawCheck" }
+
+    # ------------------------------------------------------------ Draw
+    DrawCheck:
+      type: object
+      required: [drawable, problems]
+      description: Whether any valid draw exists for the current members and exclusions (spec §6.7).
+      properties:
+        drawable: { type: boolean }
+        problems:
+          type: array
+          items: { $ref: "#/components/schemas/DrawProblem" }
+    DrawProblem:
+      type: object
+      required: [code, memberIds]
+      properties:
+        code:
+          type: string
+          enum: [not_enough_members, member_fully_excluded, no_valid_draw]
+          description: |
+            `not_enough_members`: fewer than 3 members (memberIds empty).
+            `member_fully_excluded`: the member is excluded from everyone else.
+            `no_valid_draw`: these members can only give to fewer people than there are of them.
+        memberIds:
+          type: array
+          items: { type: string, format: uuid }
+    Assignment:
+      type: object
+      required: [giftee, wishlist]
+      properties:
+        giftee: { $ref: "#/components/schemas/Member" }
+        wishlist: { $ref: "#/components/schemas/Wishlist" }

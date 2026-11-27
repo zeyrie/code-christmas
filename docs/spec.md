@@ -1,0 +1,485 @@
+# Secret Santa: Product & Server Specification (v1)
+
+Status: **Draft** · Last updated: 2026-11-27
+
+This document is the source of truth for v1 behaviour. The API contract lives in
+[`api/openapi.yaml`](../api/openapi.yaml) and must stay consistent with this spec.
+
+---
+
+## 1. Overview
+
+A Secret Santa app: an organizer creates a group, friends join through an invite,
+each person writes a wishlist, the server draws who-gives-to-whom, and each
+participant sees only their own giftee and that person's wishlist.
+
+### 1.1 Clients and server
+
+| Component | Technology |
+|---|---|
+| iOS app | Native Swift / SwiftUI |
+| Android app | Flutter (Android only) |
+| Server | Swift 6, Hummingbird 2, Postgres |
+| API contract | OpenAPI 3.0.3, generating the server stubs, the Swift client, and the Dart client |
+| Hosting | Linux VPS (Zoho Catalyst still to be evaluated, see §11) |
+
+### 1.2 Glossary
+
+| Term | Meaning |
+|---|---|
+| **Group** | One gift exchange (e.g. "Family Christmas 2026"). |
+| **Organizer** | The member who created the group. Always also a participant in v1. |
+| **Member** | Any participant in a group, organizer included. |
+| **Draw** | Server-side generation of all assignments for a group. |
+| **Assignment** | A giver→receiver pair. *Santa* = giver, *giftee* = receiver. |
+| **Exclusion** | A pair of members who must not be assigned to each other (either direction). |
+| **Join request** | A request to join a group that has already been drawn, waiting for the organizer. |
+
+---
+
+## 2. Scope
+
+### 2.1 In v1
+- Sign in with Apple (iOS), Google (iOS + Android), magic email link + code (both).
+- Profile: display name; terms acceptance; account deletion.
+- Groups: create, edit, delete; invite by code/link; join; leave; remove member.
+- Join requests for drawn groups, decided by the organizer (insert, redraw, or decline).
+- Wishlists, visible only to the owner and their Santa.
+- Exclusions (organizer-managed).
+- Draw (single-cycle preferred), reset draw, automatic repair when a member leaves after the draw.
+- "My giftee" view, including the giftee's wishlist.
+- Push notifications (APNs for iOS, FCM for Android), plus email for the draw result.
+- Automatic archiving after the exchange date.
+
+### 2.2 Later (explicitly not v1)
+- Anonymous Santa↔giftee chat, and the moderation it requires (filter, block, report).
+- Reveal day (showing who everyone's Santa was).
+- "Avoid last year's pairing" / recurring groups.
+- Reminders before the exchange date.
+- Gift sent / received status.
+- Shipping addresses.
+- Manual account linking UI (v1 links automatically by verified email only).
+- Sign in with Apple on Android.
+- Organizer transfer endpoint; "organizer not participating" mode.
+- Showing a requester their pending join requests in the group list.
+- Self-service data export (handled by email to support in v1).
+- Application-level field encryption (see §8).
+
+---
+
+## 3. Users and accounts
+
+### 3.1 Data
+```
+User          id, displayName?, email?, acceptedTermsVersion?, createdAt,
+              suspendedAt?
+AuthIdentity  id, userId, provider(apple|google|email), subject, email?,
+              emailVerified, createdAt
+              UNIQUE(provider, subject)
+Session       id, userId, familyId, refreshTokenHash, deviceName?, createdAt,
+              lastUsedAt, expiresAt, revokedAt?
+EmailChallenge id, emailNormalized, tokenHash, codeHash, attempts, createdAt,
+              expiresAt, consumedAt?
+AppleToken    userId, refreshToken          -- only used to revoke on deletion
+```
+
+### 3.2 Onboarding
+- `displayName` comes from Google, from Apple (first sign-in only), or is missing for
+  email sign-in.
+- `acceptedTermsVersion` must equal the server's current terms version.
+- `GET /me` returns `needsOnboarding: true` when either is missing or out of date.
+  Group endpoints return `403 onboarding_required` until onboarding is done.
+
+### 3.3 Account deletion (App Store 5.1.1(v))
+`DELETE /me`:
+1. For every group the user is in, apply the **leave** rules (§5.5). If the user is the
+   organizer, ownership moves to the longest-standing remaining member. If no members
+   remain, the group is deleted. Pending join requests are deleted.
+2. Delete the user's wishlists, devices, sessions, and identities.
+3. If the user has an Apple identity, revoke the Apple refresh token
+   (`POST https://appleid.apple.com/auth/revoke`).
+4. Hard-delete the `User` row.
+
+### 3.4 Suspended users
+If `suspendedAt` is set (manually, by the operator), every authenticated endpoint
+returns `403 account_suspended`.
+
+---
+
+## 4. Authentication
+
+All three providers end the same way: the server issues **its own** token pair.
+
+### 4.1 Server tokens
+| Token | Format | Lifetime | Storage on client |
+|---|---|---|---|
+| Access | JWT (HS256), claims `sub`, `sid`, `exp` | 15 min | memory |
+| Refresh | opaque 256-bit random, base64url | 60 days, sliding | Keychain / `flutter_secure_storage` |
+
+- Each refresh **rotates** the token: the old one becomes invalid immediately.
+- **Reuse detection**: if a refresh token that was already rotated is used again, the
+  whole session family is revoked, and the user must sign in again.
+- Only `SHA-256(refreshToken)` is stored.
+
+### 4.2 Sign in with Apple (iOS only)
+1. The client generates a random `nonce` and passes `SHA256(nonce)` to `ASAuthorization`.
+2. The client sends `identityToken`, `authorizationCode`, the raw `nonce`, and (on first
+   sign-in) `givenName`/`familyName` to `POST /auth/apple`.
+3. The server verifies the identity token using Apple's JWKS, and checks
+   `iss = https://appleid.apple.com`, `aud = <bundle id>`, `exp`, and
+   `nonce = SHA256(raw nonce)`.
+4. The server exchanges `authorizationCode` at Apple's `/auth/token`, using a client
+   secret JWT signed with the `.p8` key, and stores the Apple refresh token for later
+   revocation.
+
+### 4.3 Google (iOS + Android)
+1. The client obtains an ID token from the Google Sign-In SDK (iOS) or `google_sign_in` (Flutter).
+2. `POST /auth/google { idToken }`.
+3. The server verifies it using Google's JWKS: `iss ∈ {accounts.google.com, https://accounts.google.com}`,
+   `aud ∈` configured client IDs (the iOS client ID and the server/web client ID used by
+   Android), and `exp`.
+
+### 4.4 Magic link + code (iOS + Android)
+1. `POST /auth/email/start { email }` always returns `202`, whether or not the
+   address has an account.
+2. The server creates an `EmailChallenge` with a 256-bit link token and a 6-digit code.
+   Only hashes are stored. It expires after **15 minutes** and can be used once.
+3. The email contains:
+   - The link `https://<domain>/auth/email?t=<token>`, which is a Universal Link /
+     App Link, so it opens the app if installed.
+   - The code, for when the email is read on a different device.
+4. Redeeming:
+   - Link: the app calls `POST /auth/email/verify { token }`.
+   - Code: the app calls `POST /auth/email/verify { email, code }`. After **5 wrong
+     codes** the challenge is burned.
+5. **A `GET` never consumes a token.** The `/auth/email` web page only shows
+   "Open in the app, or enter code XXXXXX". This keeps email link scanners from using
+   up the token.
+6. Rate limits: 5 starts / hour / email; 20 starts / hour / IP.
+
+### 4.5 Account resolution and linking
+After a provider identity has been verified:
+1. If an `AuthIdentity(provider, subject)` already exists, sign in that user.
+2. Otherwise, if the identity has a **verified** email that matches an existing user's
+   email, attach the new identity to that user.
+3. Otherwise, create a new user.
+
+Apple "Hide My Email" relay addresses won't match a real address. Users with one can
+still sign in on Android with a magic link sent to the relay address, because Apple
+forwards it to them.
+
+---
+
+## 5. Groups
+
+### 5.1 Data
+```
+Group        id, name, description?, budgetAmountMinor?, currency?, exchangeDate,
+             state(open|drawn|archived), organizerId, inviteCode, createdAt, drawnAt?
+Membership   groupId, userId, role(organizer|member), joinedAt
+             PK(groupId, userId)
+JoinRequest  groupId, userId, createdAt
+             PK(groupId, userId)
+Exclusion    groupId, userLow, userHigh            -- stored ordered, symmetric
+             PK(groupId, userLow, userHigh)
+WishlistItem id, groupId, userId, position, title, url?, note?
+```
+
+### 5.2 States
+```
+            draw                   exchangeDate + 30 days
+  open ─────────────▶ drawn ─────────────────────────────▶ archived
+    ▲                   │
+    └────── reset ──────┘        (organizer may delete in any state)
+```
+
+| Action | open | drawn | archived |
+|---|---|---|---|
+| Join via invite | ✅ joins immediately | ✅ creates a join request (§5.4) | ❌ `group_archived` |
+| Decide a join request | — | ✅ (organizer) | — |
+| Leave / remove member | ✅ | ✅ with repair (§6.4) | ❌ |
+| Edit group details | ✅ | ✅ | ❌ |
+| Edit exclusions | ✅ | ❌ (only through join approval) | ❌ |
+| Edit own wishlist | ✅ | ✅ | ❌ |
+| Draw | ✅ (organizer) | ❌ | ❌ |
+| Reset draw | ❌ | ✅ (organizer) | ❌ |
+| View my giftee + their wishlist | ❌ | ✅ | ✅ |
+| Delete group | ✅ | ✅ | ✅ |
+
+The archiving job runs daily. It uses the exchange date as a calendar date, with no
+timezone. Archiving deletes any pending join requests.
+
+### 5.3 Rules and limits
+- Name 1–80 characters; description ≤ 1000 characters.
+- Budget is optional. `budgetAmountMinor` is an integer in minor units (cents), and
+  `currency` is an ISO 4217 code. Both are present or both are absent.
+- Members: **3 to 30**. Up to 30 can join; at least 3 are needed to draw.
+- Invite code: 8 characters from Crockford base32 (no I, L, O, U), about 40 bits. Every
+  member can see and share it; only the organizer can rotate it. Codes are entered
+  case-insensitively.
+- Invite link: `https://<domain>/join/<code>` (Universal Link / App Link).
+- Joining requires being signed in, and is rate-limited (10 failed code lookups / hour / user).
+- Wishlist: at most 50 items. `title` 1–200 characters, `url` an optional http(s) URL of
+  at most 2000 characters, `note` ≤ 500 characters. A save replaces the whole list.
+- **Wishlist visibility:** a member's wishlist can be seen only by that member and,
+  once the group is drawn, by their Santa. The organizer has no special access.
+- Exclusions are managed and seen only by the organizer. Both IDs must be current
+  members, and a member can't be excluded from themselves (`400 validation_failed`).
+- Every exclusions response includes a **draw check** (§6.7), so the organizer finds out
+  about an impossible combination as soon as it's saved, not when they press "Draw".
+
+### 5.4 Joining a drawn group (join requests)
+1. `POST /invites/{code}/join` on a drawn group creates a `JoinRequest` and returns
+   `202 { status: pending }`. Repeating the call is idempotent. If the group already
+   has 30 members, it returns `409 group_full`.
+2. The organizer is notified, and sees pending requests in `GET /groups/{id}/join-requests`.
+3. The organizer either declines the request (`DELETE …/join-requests/{userId}`, which
+   notifies the requester) or approves it:
+   `POST …/join-requests/{userId}/approve { mode, excludedUserIds? }`.
+   - `excludedUserIds`: existing members the newcomer must not be paired with. These
+     are added to the group's exclusions permanently.
+   - `mode = insert`: the server picks a random member X, with current giftee Y, such
+     that both `X → N` and `N → Y` are allowed, and replaces `X → Y` with `X → N → Y`.
+     Only X's giftee changes. If no such X exists, it returns
+     `422 insertion_infeasible`, and the organizer can choose `redraw` instead.
+   - `mode = redraw`: a full draw (§6.2) over all members plus N. If that is
+     infeasible (including because of the new `excludedUserIds`), it returns
+     `422 draw_infeasible` with the problems (§6.7).
+   - On any failure nothing changes, and the request stays pending.
+4. If the draw is reset (§6.5) while requests are pending, those requesters become
+   members automatically, since anyone can join an open group.
+5. A requester isn't a member until approved. They can't see the group, and the group
+   doesn't appear in `GET /groups`. `GET /invites/{code}` shows their status as `pending`.
+
+### 5.5 Leaving and removal
+- A member can leave. The organizer can remove any other member.
+- **The organizer cannot leave.** They can delete the group instead. (Account deletion
+  is the exception: ownership moves automatically, see §3.3.)
+- In the `drawn` state, leaving triggers repair (§6.4).
+- When a member leaves, their wishlist and their exclusions for that group are deleted.
+
+---
+
+## 6. The draw
+
+### 6.1 Inputs and constraints
+- Members `M` (3 ≤ n ≤ 30), and the symmetric exclusion set `E`.
+- Allowed edges: `g → r` where `g ≠ r` and `{g, r} ∉ E`.
+- Each member gives exactly once and receives exactly once.
+
+### 6.2 Algorithm
+1. **Draw check** (§6.7). If it isn't drawable, fail with `422 draw_infeasible` and the
+   check's problems.
+2. **Single cycle (preferred)**: randomized backtracking search for a Hamiltonian
+   cycle over the allowed edges. Candidate order is shuffled, and the search stops
+   after a fixed step budget (1,000,000 steps). With n ≤ 30 this almost always
+   finishes quickly.
+3. **Fallback (any valid derangement)**: model it as bipartite perfect matching
+   (givers × receivers, allowed edges) with shuffled adjacency, and solve with
+   Hopcroft–Karp. This is exact, and always succeeds once the draw check has passed.
+4. Randomness comes from `SystemRandomNumberGenerator`, which is a CSPRNG (`getrandom`
+   on Linux).
+
+The same function serves the initial draw, redraws (§5.4, §6.4), and the reset path.
+
+### 6.3 Atomicity
+- Runs in one transaction:
+  `UPDATE groups SET state='drawn', drawn_at=now() WHERE id=$1 AND state='open'`.
+  If zero rows are updated, return `409 group_not_open`. Then insert all assignments.
+- Join-request approval and repair lock the group row (`SELECT … FOR UPDATE`), so two
+  changes can never interleave.
+- After commit: notify every member by push and email that the draw is done. The
+  notification never names the giftee.
+
+### 6.4 Repair when a member leaves after the draw
+Let `X → L → Y` be the chain through the leaving member `L`.
+1. If `n − 1 < 3`, the leave is rejected with `409 would_drop_below_minimum`. The
+   organizer can delete the group or reset the draw instead. For account deletion,
+   the group is reset to `open`.
+2. If `X → Y` is allowed (not excluded, `X ≠ Y`): delete `X→L` and `L→Y` and insert
+   `X→Y`. Only X's giftee changes.
+3. Otherwise: run a full redraw (§6.2) over the remaining members. If that is
+   infeasible, reset the group to `open` and notify the organizer.
+4. Notifications: X gets "Your giftee has changed". After a full redraw, everyone
+   gets "Names have been redrawn".
+
+### 6.5 Reset
+`DELETE /groups/{id}/draw` (organizer, `drawn` only) deletes all assignments, sets the
+state to `open`, turns pending join requests into memberships (§5.4), and notifies all
+members.
+
+### 6.6 Data
+```
+Assignment  id, groupId, giverId, receiverId, createdAt
+            UNIQUE(groupId, giverId), UNIQUE(groupId, receiverId)
+```
+The assignment `id` is internal and never exposed to clients.
+
+### 6.7 Draw check (feasibility)
+A side-effect-free check of whether the current members and exclusions allow any valid
+draw. It is exact: a valid draw exists exactly when the giver/receiver bipartite graph
+has a perfect matching (§6.2 step 3).
+
+**When it runs**
+- `GET` and `PUT /groups/{id}/exclusions`: returned as `drawCheck` in the response.
+  Exclusions are **saved even if the check fails**, because members joining or leaving
+  can change the result. The organizer gets a warning, not an error.
+- `POST /groups/{id}/draw` and join-request approval: if the check fails, the request
+  is rejected with `422` and the same problems in the body.
+
+**Result**: `{ drawable: Bool, problems: [DrawProblem] }`. Each problem has a `code`
+and `memberIds`:
+
+| Code | Meaning | `memberIds` |
+|---|---|---|
+| `not_enough_members` | Fewer than 3 members. | empty |
+| `member_fully_excluded` | This member is excluded from everyone else, so they can't give or receive. One problem per such member. | `[member]` |
+| `no_valid_draw` | No single member is fully excluded, but a group of them is boxed in: these *k* members can only give to fewer than *k* people. Found as a Hall's-theorem violator from the failed matching. | the boxed-in members |
+
+Example of `no_valid_draw`: Anna, Ben, and Chris are each excluded from everyone except
+Dana. Three people would all have to give to one person, so the problem names Anna, Ben,
+and Chris.
+
+The check only proves that *some* valid draw exists. The draw may still fall back from a
+single cycle to smaller loops (§6.2 step 3); that's allowed and isn't reported as a problem.
+
+---
+
+## 7. App Store notes
+
+| Guideline | How v1 meets it |
+|---|---|
+| 4.8 Login services | Sign in with Apple is offered on iOS, because Google sign-in is offered there. |
+| 5.1.1(v) Account deletion | `DELETE /me` in the app (§3.3), including Apple token revocation. |
+| 1.2 User-generated content | Group names, descriptions, and wishlists are user-written, but only seen inside invite-only groups (and wishlists only by one other person). v1 provides terms acceptance (§3.2), a published support contact, and manual suspension (§3.4). If review asks for in-app reporting, add `POST /reports` for a group or wishlist. |
+
+---
+
+## 8. Security model
+
+**Decision:** standard good practice, without application-level field encryption.
+Rationale: the data is low-sensitivity, and the realistic way a pairing leaks is
+through the API (which access control handles). On a single VPS, field encryption
+would keep its key on the same machine as the data, so it would add little.
+
+| Control | Detail |
+|---|---|
+| Transport | HTTPS only (Caddy, automatic certificates). HSTS. |
+| Database | Postgres reachable only on localhost or a private network. Disk encryption where the VPS offers it. |
+| Backups | Daily `pg_dump`, encrypted with `age` before leaving the host, stored off-site, with tested restores. |
+| Access control | Every query is scoped to the caller's memberships. Assignment reads are limited to `giverId = caller`. Wishlist reads are limited to the owner and the owner's Santa. |
+| Pair secrecy | No endpoint returns another member's assignment or Santa. The organizer has no special view. |
+| Logging | Never log assignment pairs, tokens, or codes. Log request IDs and user IDs only. |
+| Push | Never names a giftee. |
+| Secrets | Read from environment / systemd credentials: JWT secret, Apple `.p8`, APNs key, FCM service account, email API key. |
+| Rate limiting | Auth and join limits as specified. Generic 600 requests / 10 min / user elsewhere. |
+| Tests | Access-control tests proving that no member, organizer included, can read another member's assignment, Santa, or wishlist (other than their own giftee's). |
+
+---
+
+## 9. Notifications
+
+| Event | Recipients | Channel |
+|---|---|---|
+| Member joined (open group) | Organizer | push |
+| Join request received | Organizer | push |
+| Join request approved / declined | Requester | push |
+| Draw completed | All members | push + email |
+| Giftee changed (insert or repair) | X | push |
+| Redrawn / draw reset | All members | push |
+| Removed from group | Removed member | push |
+| Group deleted | All members except the organizer | push |
+
+Devices: `Device(id, userId, platform(ios|android), token, appVersion?, updatedAt)`,
+unique per token. Tokens that APNs or FCM reject as invalid are deleted.
+
+Delivery runs through background jobs (Hummingbird `Jobs`, Postgres driver), so API
+requests never wait on APNs, FCM, or email.
+
+---
+
+## 10. API conventions
+
+- Base path `/v1`. JSON only. The contract is in `api/openapi.yaml`.
+- IDs: UUIDv7 strings. Timestamps: RFC 3339 UTC. Dates: `YYYY-MM-DD`.
+- Auth: `Authorization: Bearer <access token>` on everything except `/auth/*` and `/health`.
+- Edits send the whole object with `PUT` (group details, wishlist, exclusions). `PATCH /me`
+  is the only partial update, and none of its fields can be cleared.
+- Optional fields are left out of responses rather than sent as `null`.
+- Errors: RFC 9457 `application/problem+json` with a machine-readable `code`:
+
+| Code | HTTP |
+|---|---|
+| `validation_failed` | 400 |
+| `unauthenticated`, `token_expired` | 401 |
+| `forbidden`, `onboarding_required`, `account_suspended` | 403 |
+| `not_found` (also used for resources the caller can't see) | 404 |
+| `group_not_open`, `group_not_drawn`, `group_archived`, `group_full`, `already_member`, `organizer_cannot_leave`, `would_drop_below_minimum` | 409 |
+| `draw_infeasible` (body includes `drawProblems`, §6.7), `insertion_infeasible` | 422 |
+| `rate_limited` | 429 (with `Retry-After`) |
+
+### 10.1 Endpoint map
+
+| Method | Path | Who | Purpose |
+|---|---|---|---|
+| GET | `/health` | public | Liveness |
+| POST | `/auth/apple` | public | Sign in with Apple |
+| POST | `/auth/google` | public | Sign in with Google |
+| POST | `/auth/email/start` | public | Send magic link + code |
+| POST | `/auth/email/verify` | public | Redeem link token or code |
+| POST | `/auth/refresh` | public | Rotate the refresh token |
+| POST | `/auth/logout` | user | Revoke the current session |
+| GET | `/me` | user | Profile + onboarding status |
+| PATCH | `/me` | user | Update display name, accept terms |
+| DELETE | `/me` | user | Delete account |
+| PUT | `/devices` | user | Register / refresh push token |
+| DELETE | `/devices/{token}` | user | Unregister push token |
+| GET | `/groups` | user | My groups |
+| POST | `/groups` | user | Create a group (caller becomes organizer) |
+| GET | `/groups/{groupId}` | member | Group detail |
+| PUT | `/groups/{groupId}` | organizer | Replace details |
+| DELETE | `/groups/{groupId}` | organizer | Delete group |
+| POST | `/groups/{groupId}/invite-code` | organizer | Rotate invite code |
+| GET | `/invites/{code}` | user | Preview a group, and my status in it |
+| POST | `/invites/{code}/join` | user | Join (open group) or request to join (drawn group) |
+| GET | `/groups/{groupId}/join-requests` | organizer | Pending join requests |
+| POST | `/groups/{groupId}/join-requests/{userId}/approve` | organizer | Approve with `insert` or `redraw` |
+| DELETE | `/groups/{groupId}/join-requests/{userId}` | organizer | Decline |
+| GET | `/groups/{groupId}/members` | member | List members |
+| DELETE | `/groups/{groupId}/members/{userId}` | organizer / self | Remove or leave |
+| GET | `/groups/{groupId}/wishlist` | member | My wishlist |
+| PUT | `/groups/{groupId}/wishlist` | member | Replace my wishlist |
+| GET | `/groups/{groupId}/exclusions` | organizer | List exclusions |
+| PUT | `/groups/{groupId}/exclusions` | organizer | Replace exclusions (open only) |
+| POST | `/groups/{groupId}/draw` | organizer | Run the draw |
+| DELETE | `/groups/{groupId}/draw` | organizer | Reset the draw |
+| GET | `/groups/{groupId}/assignment` | member | My giftee and their wishlist |
+
+Web routes served by the server, outside the API: `/.well-known/apple-app-site-association`,
+`/.well-known/assetlinks.json`, `/auth/email` (magic link landing page), and
+`/join/{code}` (invite landing page with store links).
+
+---
+
+## 11. Operations
+
+- **Host:** a Linux VPS running the Hummingbird binary under systemd, Caddy in front,
+  and Postgres 17 on the same host for v1.
+- **Zoho Catalyst:** still to be evaluated. It is only viable if it can run a Swift
+  binary or container *and* provide Postgres (its native Data Store is not Postgres).
+- **Email:** a transactional email provider (Postmark recommended), with SPF, DKIM,
+  and DMARC set up on the domain.
+- **Push:** APNs token-based auth (`.p8`), and FCM HTTP v1 with a service account.
+- **Environments:** local (Docker Postgres) and production. Add staging when it's needed.
+
+---
+
+## 12. Open items (deferred until deploying to a test machine)
+Until then, every value below comes from configuration with local placeholders, and
+emails are written to the server log instead of being sent.
+- [ ] App name and domain (needed for Universal Links, App Links, and email).
+- [ ] Support email address.
+- [ ] Terms of service and privacy policy text (the terms version feeds §3.2).
+- [ ] Decide whether Zoho Catalyst is viable (§11).
+- [ ] Email provider account.
+- [ ] Apple and Google credentials (bundle ID, Services key, OAuth client IDs, APNs key, FCM project).
