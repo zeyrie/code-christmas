@@ -1,10 +1,47 @@
 # macOS
 .DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+._*
+.DocumentRevisions-V100
+.fseventsd
+.Spotlight-V100
+.TemporaryItems
+.Trashes
+.VolumeIcon.icns
+.com.apple.timemachine.donotpresent
+.AppleDB
+.AppleDesktop
+Network Trash Folder
+Temporary Items
+.apdisk
 
 # SwiftPM
 .build/
 .swiftpm/
 
+# Xcode (opening Package.swift in Xcode)
+xcuserdata/
+*.xcuserstate
+DerivedData/
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*~
+
+# Logs
+*.log
+
 # Local secrets
 .env
 .env.*
+!.env.example
+
+# Private keys and certificates (APNs .p8 key, TLS keys)
+*.p8
+*.p12
+*.pem
+*.key
