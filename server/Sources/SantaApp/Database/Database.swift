@@ -1,0 +1,36 @@
+//
+//  Database.swift
+//  SecretSantaServer
+//
+//  Created by Abilash S on 30/11/26.
+//
+
+import Logging
+import PostgresMigrations
+import PostgresNIO
+
+enum Database {
+    /// Postgres runs on localhost or a private network (spec §8), so TLS is not used.
+    static func makeClient(config: AppConfig.Postgres, logger: Logger) -> PostgresClient {
+        PostgresClient(
+            configuration: .init(
+                host: config.host,
+                port: config.port,
+                username: config.username,
+                password: config.password,
+                database: config.database,
+                tls: .disable
+            ),
+            backgroundLogger: logger
+        )
+    }
+
+    /// All migrations, in order. Append new ones; never reorder or edit applied ones.
+    static let migrations: [any DatabaseMigration] = []
+
+    static func makeMigrations() async -> DatabaseMigrations {
+        let registry = DatabaseMigrations(migrationTableName: DatabaseConstants.migrationTableName)
+        await registry.add(contentsOf: migrations)
+        return registry
+    }
+}

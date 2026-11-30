@@ -600,6 +600,8 @@ requests never wait on APNs, FCM, or email.
 | `group_not_open`, `group_not_drawn`, `group_full`, `wishlist_full`, `secret_name_taken`, `setting_locked`, `already_member`, `organizer_cannot_leave`, `would_drop_below_minimum` | 409 |
 | `draw_infeasible` (body includes `drawProblems`, §6.7), `insertion_infeasible` | 422 |
 | `rate_limited` | 429 (with `Retry-After`) |
+| `internal_error` (details are logged, never returned) | 500 |
+| `not_implemented` (only while the server is being built) | 501 |
 
 ### 10.1 Endpoint map
 

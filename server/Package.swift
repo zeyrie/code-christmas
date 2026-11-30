@@ -1,0 +1,96 @@
+// swift-tools-version: 6.4
+//
+//  Package.swift
+//  SecretSantaServer
+//
+//  Created by Abilash S on 30/11/26.
+//
+
+import PackageDescription
+
+/// Swift 6 language mode: complete strict concurrency checking, data races are compile errors.
+/// Plus the three upcoming features the Hummingbird packages use. They are code-hygiene
+/// rules with no change to runtime behaviour. Applied to every target.
+let swiftSettings: [SwiftSetting] = [
+    .swiftLanguageMode(.v6),
+    // A file must import every module whose members it uses (SE-0444).
+    .enableUpcomingFeature("MemberImportVisibility"),
+    // Existential types must be written `any P` (SE-0335).
+    .enableUpcomingFeature("ExistentialAny"),
+    // Imports are internal unless marked `public import` (SE-0409).
+    .enableUpcomingFeature("InternalImportsByDefault"),
+]
+
+let package = Package(
+    name: "SecretSantaServer",
+    platforms: [.macOS(.v15)],
+    products: [
+        .executable(name: "santa-server", targets: ["SantaServer"])
+    ],
+    dependencies: [
+        .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.29.0"),
+        .package(url: "https://github.com/hummingbird-project/postgres-migrations.git", from: "1.1.0"),
+        .package(url: "https://github.com/vapor/postgres-nio.git", from: "1.33.0"),
+        .package(url: "https://github.com/apple/swift-openapi-generator.git", from: "1.14.0"),
+        .package(url: "https://github.com/apple/swift-openapi-runtime.git", from: "1.13.0"),
+        .package(url: "https://github.com/swift-server/swift-openapi-hummingbird.git", from: "2.1.0"),
+        .package(url: "https://github.com/apple/swift-configuration.git", from: "1.5.0"),
+        .package(url: "https://github.com/apple/swift-http-types.git", from: "1.8.0"),
+        .package(url: "https://github.com/apple/swift-log.git", from: "1.14.0"),
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.86.0"),
+    ],
+    targets: [
+        // Generated from api/openapi.yaml (symlinked into the target directory).
+        .target(
+            name: "SantaAPI",
+            dependencies: [
+                .product(name: "OpenAPIRuntime", package: "swift-openapi-runtime")
+            ],
+            swiftSettings: swiftSettings,
+            plugins: [
+                .plugin(name: "OpenAPIGenerator", package: "swift-openapi-generator")
+            ]
+        ),
+        // The application: configuration, routing, errors, database, migrations.
+        .target(
+            name: "SantaApp",
+            dependencies: [
+                "SantaAPI",
+                .product(name: "Hummingbird", package: "hummingbird"),
+                .product(name: "PostgresNIO", package: "postgres-nio"),
+                .product(name: "PostgresMigrations", package: "postgres-migrations"),
+                .product(name: "OpenAPIRuntime", package: "swift-openapi-runtime"),
+                .product(name: "OpenAPIHummingbird", package: "swift-openapi-hummingbird"),
+                .product(name: "Configuration", package: "swift-configuration"),
+                .product(name: "HTTPTypes", package: "swift-http-types"),
+                .product(name: "Logging", package: "swift-log"),
+                .product(name: "NIOCore", package: "swift-nio"),
+            ],
+            swiftSettings: swiftSettings
+        ),
+        .executableTarget(
+            name: "SantaServer",
+            dependencies: [
+                "SantaApp",
+                .product(name: "Hummingbird", package: "hummingbird"),
+                .product(name: "Configuration", package: "swift-configuration"),
+            ],
+            swiftSettings: swiftSettings
+        ),
+        .testTarget(
+            name: "SantaAppTests",
+            dependencies: [
+                "SantaApp",
+                "SantaAPI",
+                .product(name: "Hummingbird", package: "hummingbird"),
+                .product(name: "HummingbirdTesting", package: "hummingbird"),
+                .product(name: "PostgresNIO", package: "postgres-nio"),
+                .product(name: "Configuration", package: "swift-configuration"),
+                .product(name: "HTTPTypes", package: "swift-http-types"),
+                .product(name: "Logging", package: "swift-log"),
+                .product(name: "NIOCore", package: "swift-nio"),
+            ],
+            swiftSettings: swiftSettings
+        ),
+    ]
+)
