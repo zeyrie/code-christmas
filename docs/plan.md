@@ -18,7 +18,7 @@ S0 Skeleton ─┬─▶ S2 Accounts & sessions ─┬─▶ S3 Magic link
              │                           └─▶ S5 Groups & wishlists ─▶ S6 Exclusions & draw ─▶ S7 Changes after the draw
 S1 Draw engine (pure Swift, no server) ──────────────────────────────▶ S6
                                                                                          S8 Notifications (after S5, wired into S6–S7)
-                                                                                         S9 Deletion & archiving (after S7, S8)
+                                                                                         S9 Account deletion (after S7, S8)
                                                                                          S10 Test deployment (last)
 ```
 
@@ -86,7 +86,9 @@ Real credentials are only needed at S10.
 - Groups: create, list, detail, replace, delete; invite codes and rotation.
 - `GET /invites/{code}`, `POST /invites/{code}/join` (open groups), with the 30-member limit.
 - Members list; leave and remove (open groups).
-- Own wishlist: `GET` / `PUT`.
+- Own wishlist: `GET`, plus add / replace / delete one item.
+- Secret names (§5.6): the group setting, choosing a name on create/join, changing it, uniqueness.
+- Wishlist reminders (the push itself is wired in S8).
 
 **Done when:** tests cover the organizer-vs-member permissions, limits, and invite-code lookup
 rate limit.
@@ -97,7 +99,8 @@ rate limit.
 - `POST /draw` (atomic, single run) and `DELETE /draw` (reset).
 - `GET /assignment`, including the giftee's wishlist.
 - **Secrecy tests:** no member, organizer included, can read anyone else's assignment,
-  Santa, or wishlist (only their own giftee's).
+  Santa, or wishlist (only their own giftee's), and no response links a secret name to a
+  real name or user ID.
 
 **Done when:** a full flow (create, join, exclude, draw, view giftee) passes in tests, and two
 concurrent draws produce exactly one result.
@@ -114,21 +117,23 @@ everything unchanged, and the 3-member minimum.
 
 ## S8: Notifications
 **Goal:** tell people what happened (§9).
-- `PUT /devices`, `DELETE /devices/{token}`.
+- `PUT /devices`, linking the push token to the caller's session; delete it whenever that session ends.
+- Push payloads use message keys (localized on the phone), not server-side text.
 - Background jobs (Hummingbird Jobs, Postgres driver).
 - APNs and FCM senders, plus email for the draw result, each behind an interface with a
   log-only implementation for local work.
 - Trigger every event in §9 from S5–S7. Notification text never names a giftee.
+- Wishlist-update coalescing (15-minute batch, then at most one per hour per Santa).
 
 **Done when:** tests confirm that each event queues the right notification to the right people,
 and that invalid tokens get deleted.
 
-## S9: Account deletion & archiving
-**Goal:** the remaining lifecycle rules (§3.3, §5.2).
+## S9: Account deletion
+**Goal:** the remaining lifecycle rule (§3.3).
 - `DELETE /me`: leave rules in every group, ownership transfer, Apple token revocation, data removal.
-- Daily archiving job (exchange date + 30 days) that also clears pending join requests.
 
-**Done when:** tests cover deleting an organizer, deleting a member of a drawn group, and archiving.
+**Done when:** tests cover deleting an organizer, deleting a member of a drawn group, and
+deleting the last member of a group.
 
 ## S10: Test deployment
 **Goal:** the server running on a test machine, reachable by the apps.

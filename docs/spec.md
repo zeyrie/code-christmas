@@ -49,16 +49,26 @@ participant sees only their own giftee and that person's wishlist.
 - Draw (single-cycle preferred), reset draw, automatic repair when a member leaves after the draw.
 - "My giftee" view, including the giftee's wishlist.
 - Push notifications (APNs for iOS, FCM for Android), plus email for the draw result.
-- Automatic archiving after the exchange date.
 
 ### 2.2 Later (explicitly not v1)
 - Anonymous Santa↔giftee chat, and the moderation it requires (filter, block, report).
-- Reveal day (showing who everyone's Santa was).
+- Reveal day (showing who everyone's Santa was, and who was behind each secret name).
 - "Avoid last year's pairing" / recurring groups.
 - Reminders before the exchange date.
 - Gift sent / received status.
 - Shipping addresses.
 - Manual account linking UI (v1 links automatically by verified email only).
+- Session manager: list signed-in devices, sign out one, or sign out everywhere.
+- Per-group nicknames shown in the member list (v1 has one display name per account;
+  the secret names of §5.6 are a different thing and are in v1).
+- Archiving (read-only groups after the exchange date) and data retention (deleting old
+  groups). Must be weighed against "avoid last year's pairing", which needs old data.
+- Translated emails (needs a stored language per user).
+- Guest accounts ("Continue without an account"): `POST /auth/guest { displayName }`
+  creates a user with no sign-in method. Guests can join groups but **not** organize
+  them. Signing in with Apple, Google, or email later attaches that method to the guest
+  account, keeping its data (`409 identity_in_use` if the method already belongs to
+  another user). Inactive guests who are in no groups are cleaned up after 90 days.
 - Sign in with Apple on Android.
 - Organizer transfer endpoint; "organizer not participating" mode.
 - Showing a requester their pending join requests in the group list.
@@ -101,8 +111,9 @@ AppleToken    userId, refreshToken          -- only used to revoke on deletion
 4. Hard-delete the `User` row.
 
 ### 3.4 Suspended users
-If `suspendedAt` is set (manually, by the operator), every authenticated endpoint
-returns `403 account_suspended`.
+If `suspendedAt` is set (manually, by the operator), sign-in and refresh return
+`403 account_suspended`, and all the user's sessions are revoked. Because access tokens
+are stateless (§4.1), the suspension takes full effect within 15 minutes.
 
 ---
 
@@ -120,6 +131,17 @@ All three providers end the same way: the server issues **its own** token pair.
 - **Reuse detection**: if a refresh token that was already rotated is used again, the
   whole session family is revoked, and the user must sign in again.
 - Only `SHA-256(refreshToken)` is stored.
+- Access tokens are **stateless**: ordinary requests only verify the signature and expiry,
+  with no database lookup. The session row is checked only on refresh and logout.
+  Consequence: after logout or suspension, an already-issued access token keeps working
+  until it expires (at most 15 minutes), but it can't be refreshed.
+
+### 4.1.1 Logout
+`POST /auth/logout` requires a **valid** (unexpired) access token and has no body. If the
+token has expired, the client refreshes first and then calls logout, as with any other
+endpoint. The server revokes that one session (`sid`) and deletes the push token linked
+to it (§9). Other devices stay signed in. Signing out everywhere belongs to the later
+session manager (§2.2).
 
 ### 4.2 Sign in with Apple (iOS only)
 1. The client generates a random `nonce` and passes `SHA256(nonce)` to `ASAuthorization`.
@@ -175,54 +197,73 @@ forwards it to them.
 ### 5.1 Data
 ```
 Group        id, name, description?, budgetAmountMinor?, currency?, exchangeDate,
-             state(open|drawn|archived), organizerId, inviteCode, createdAt, drawnAt?
-Membership   groupId, userId, role(organizer|member), joinedAt
+             secretNames(bool), state(open|drawn), organizerId, inviteCode,
+             createdAt, drawnAt?
+Membership   groupId, userId, role(organizer|member), secretName?, joinedAt
              PK(groupId, userId)
-JoinRequest  groupId, userId, createdAt
+             UNIQUE(groupId, lower(secretName))   -- set only in secret-names groups
+JoinRequest  groupId, userId, secretName?, createdAt
              PK(groupId, userId)
 Exclusion    groupId, userLow, userHigh            -- stored ordered, symmetric
              PK(groupId, userLow, userHigh)
-WishlistItem id, groupId, userId, position, title, url?, note?
+WishlistItem id, groupId, userId, title, url?, note?, createdAt, updatedAt
+             -- one wishlist per user per group; listed by createdAt
 ```
 
 ### 5.2 States
 ```
-            draw                   exchangeDate + 30 days
-  open ─────────────▶ drawn ─────────────────────────────▶ archived
+            draw
+  open ─────────────▶ drawn
     ▲                   │
-    └────── reset ──────┘        (organizer may delete in any state)
+    └────── reset ──────┘        (organizer may delete in either state)
 ```
 
-| Action | open | drawn | archived |
-|---|---|---|---|
-| Join via invite | ✅ joins immediately | ✅ creates a join request (§5.4) | ❌ `group_archived` |
-| Decide a join request | — | ✅ (organizer) | — |
-| Leave / remove member | ✅ | ✅ with repair (§6.4) | ❌ |
-| Edit group details | ✅ | ✅ | ❌ |
-| Edit exclusions | ✅ | ❌ (only through join approval) | ❌ |
-| Edit own wishlist | ✅ | ✅ | ❌ |
-| Draw | ✅ (organizer) | ❌ | ❌ |
-| Reset draw | ❌ | ✅ (organizer) | ❌ |
-| View my giftee + their wishlist | ❌ | ✅ | ✅ |
-| Delete group | ✅ | ✅ | ✅ |
+| Action | open | drawn |
+|---|---|---|
+| Join via invite | ✅ joins immediately | ✅ creates a join request (§5.4) |
+| Decide a join request | — | ✅ (organizer) |
+| Leave / remove member | ✅ | ✅ with repair (§6.4) |
+| Edit group details | ✅ | ✅ |
+| Edit exclusions | ✅ | ❌ (only through join approval) |
+| Edit own wishlist | ✅ | ✅ |
+| Change own secret name (§5.6) | ✅ | ❌ |
+| Send wishlist reminder (organizer) | ✅ | ✅ |
+| Draw | ✅ (organizer) | ❌ |
+| Reset draw | ❌ | ✅ (organizer) |
+| View my giftee + their wishlist | ❌ | ✅ |
+| Delete group (final, no undo) | ✅ | ✅ |
 
-The archiving job runs daily. It uses the exchange date as a calendar date, with no
-timezone. Archiving deletes any pending join requests.
+There is no archived state in v1. Groups stay usable after the exchange date, and the
+apps show groups whose exchange date has passed under "Past".
 
 ### 5.3 Rules and limits
 - Name 1–80 characters; description ≤ 1000 characters.
-- Budget is optional. `budgetAmountMinor` is an integer in minor units (cents), and
-  `currency` is an ISO 4217 code. Both are present or both are absent.
+- Budget is optional and **informational only**: the server checks its format and never
+  enforces it. `budgetAmountMinor` is an integer in minor units (cents), and `currency`
+  is an ISO 4217 code. Both are present or both are absent. A single amount, not a range.
+- Exchange date is required and is a calendar date with no timezone. On create and edit
+  it can't be in the past. To allow for time zones, "the past" means before *yesterday*
+  in UTC.
 - Members: **3 to 30**. Up to 30 can join; at least 3 are needed to draw.
 - Invite code: 8 characters from Crockford base32 (no I, L, O, U), about 40 bits. Every
   member can see and share it; only the organizer can rotate it. Codes are entered
   case-insensitively.
 - Invite link: `https://<domain>/join/<code>` (Universal Link / App Link).
 - Joining requires being signed in, and is rate-limited (10 failed code lookups / hour / user).
-- Wishlist: at most 50 items. `title` 1–200 characters, `url` an optional http(s) URL of
-  at most 2000 characters, `note` ≤ 500 characters. A save replaces the whole list.
+- Wishlist: **one per user per group**, edited **one item at a time** (add, replace,
+  delete). Each call only ever touches the caller's own items. At most 50 items
+  (`409 wishlist_full`). `title` 1–200 characters, `url` an optional http(s) URL of at
+  most 2000 characters, `note` ≤ 500 characters. Items are listed in the order they were
+  added; reordering comes later.
+- A wishlist is optional. The draw doesn't require anyone to have one.
 - **Wishlist visibility:** a member's wishlist can be seen only by that member and,
   once the group is drawn, by their Santa. The organizer has no special access.
+- **Wishlist status:** in plain groups, the member list shows whether each person *has*
+  a wishlist (`hasWishlist`, yes/no only). In secret-names groups it's left out, because
+  it would reveal who the giftee is (§5.6). In both kinds of group, the organizer can send
+  a reminder to everyone without a wishlist (`POST /groups/{id}/wishlist-reminders`),
+  without seeing who they are, or even how many. At most once per 24 hours per group (`429`).
+- **Member list:** sorted by display name, with no join times (§5.6).
 - Exclusions are managed and seen only by the organizer. Both IDs must be current
   members, and a member can't be excluded from themselves (`400 validation_failed`).
 - Every exclusions response includes a **draw check** (§6.7), so the organizer finds out
@@ -240,12 +281,16 @@ timezone. Archiving deletes any pending join requests.
      are added to the group's exclusions permanently.
    - `mode = insert`: the server picks a random member X, with current giftee Y, such
      that both `X → N` and `N → Y` are allowed, and replaces `X → Y` with `X → N → Y`.
-     Only X's giftee changes. If no such X exists, it returns
+     Only X's giftee and Y's Santa change: X gets "Your giftee has changed" and Y gets
+     "Your Santa has changed". If no such X exists, it returns
      `422 insertion_infeasible`, and the organizer can choose `redraw` instead.
    - `mode = redraw`: a full draw (§6.2) over all members plus N. If that is
      infeasible (including because of the new `excludedUserIds`), it returns
      `422 draw_infeasible` with the problems (§6.7).
    - On any failure nothing changes, and the request stays pending.
+   - **In secret-names groups, `insert` gives the newcomer away to X** (X's new giftee is
+     obviously the person who just appeared in the member list). The apps should
+     recommend `redraw` there; the server allows both.
 4. If the draw is reset (§6.5) while requests are pending, those requesters become
    members automatically, since anyone can join an open group.
 5. A requester isn't a member until approved. They can't see the group, and the group
@@ -257,6 +302,47 @@ timezone. Archiving deletes any pending join requests.
   is the exception: ownership moves automatically, see §3.3.)
 - In the `drawn` state, leaving triggers repair (§6.4).
 - When a member leaves, their wishlist and their exclusions for that group are deleted.
+- **No blocking in v1:** someone who left, was removed, or was declined can use the invite
+  code again like anyone else (joining an open group immediately, or sending a new join
+  request to a drawn one). If someone keeps coming back, the organizer rotates the code.
+
+### 5.6 Secret names
+An optional way to play: Santas know only a **secret name** for their giftee, not who
+it is. The secret name is also the gift tag, so gifts are labelled with it and collected
+at the exchange.
+
+**Setting it up**
+- The organizer turns on `secretNames` when creating the group. It can only be changed
+  while the organizer is the only member (`409 setting_locked` after that).
+- Each member picks a secret name for that group: the organizer when creating it, others
+  when joining or requesting to join. The invite preview tells the app whether to ask.
+  The apps offer random festive suggestions, generated on the phone.
+- 1–30 characters, trimmed. Unique within the group, case-insensitively, across both
+  members and pending join requests (`409 secret_name_taken`). Can be changed with
+  `PUT /groups/{id}/secret-name` until the draw (`409 group_not_open` after).
+- In plain groups, sending a secret name is a `400`.
+
+**What each person sees**
+| Where | Shows |
+|---|---|
+| Member list, join requests, exclusions, organizer | Real display names only |
+| My assignment | The giftee's **secret name only** (no user ID, no real name) and their wishlist |
+| My own group detail | My own secret name |
+
+**Rules that keep the mapping secret.** These apply in both kinds of group, so there's
+one behaviour to build and test:
+1. No response ever contains a real name or user ID together with a secret name, for
+   anyone, organizer included. In secret-names groups, the assignment carries no user ID.
+2. The giftee's wishlist is returned without item IDs or timestamps, so edit times can't
+   be matched against other activity.
+3. The member list has no join times and is sorted by name, so join order can't be
+   matched either.
+4. `hasWishlist` is left out in secret-names groups (otherwise, if only Bob has no
+   wishlist and my giftee's is empty, my giftee is Bob). Reminders replace it (§5.3).
+
+**What the server can't hide:** clues people give themselves (their choice of name or
+what they put on their wishlist), and the newcomer case described for `insert` in §5.4.
+Both are part of the game.
 
 ---
 
@@ -297,11 +383,11 @@ Let `X → L → Y` be the chain through the leaving member `L`.
    organizer can delete the group or reset the draw instead. For account deletion,
    the group is reset to `open`.
 2. If `X → Y` is allowed (not excluded, `X ≠ Y`): delete `X→L` and `L→Y` and insert
-   `X→Y`. Only X's giftee changes.
+   `X→Y`. Only X's giftee and Y's Santa change.
 3. Otherwise: run a full redraw (§6.2) over the remaining members. If that is
    infeasible, reset the group to `open` and notify the organizer.
-4. Notifications: X gets "Your giftee has changed". After a full redraw, everyone
-   gets "Names have been redrawn".
+4. Notifications: X gets "Your giftee has changed" and Y gets "Your Santa has changed".
+   After a full redraw, everyone gets "Names have been redrawn" instead.
 
 ### 6.5 Reset
 `DELETE /groups/{id}/draw` (organizer, `drawn` only) deletes all assignments, sets the
@@ -373,7 +459,7 @@ would keep its key on the same machine as the data, so it would add little.
 | Push | Never names a giftee. |
 | Secrets | Read from environment / systemd credentials: JWT secret, Apple `.p8`, APNs key, FCM service account, email API key. |
 | Rate limiting | Auth and join limits as specified. Generic 600 requests / 10 min / user elsewhere. |
-| Tests | Access-control tests proving that no member, organizer included, can read another member's assignment, Santa, or wishlist (other than their own giftee's). |
+| Tests | Access-control tests proving that no member, organizer included, can read another member's assignment, Santa, or wishlist (other than their own giftee's); and that no response links a secret name to a real name or user ID (§5.6). |
 
 ---
 
@@ -383,15 +469,35 @@ would keep its key on the same machine as the data, so it would add little.
 |---|---|---|
 | Member joined (open group) | Organizer | push |
 | Join request received | Organizer | push |
+| Wishlist reminder (organizer-triggered) | Members with no wishlist items | push |
 | Join request approved / declined | Requester | push |
 | Draw completed | All members | push + email |
 | Giftee changed (insert or repair) | X | push |
+| Santa changed (insert or repair) | Y | push |
+| Giftee updated their wishlist (drawn groups only) | Their Santa | push, coalesced (below) |
 | Redrawn / draw reset | All members | push |
 | Removed from group | Removed member | push |
 | Group deleted | All members except the organizer | push |
 
-Devices: `Device(id, userId, platform(ios|android), token, appVersion?, updatedAt)`,
-unique per token. Tokens that APNs or FCM reject as invalid are deleted.
+**Wishlist-update coalescing:** the first add, edit, or delete schedules one notification
+15 minutes later, and further changes before it's sent are folded into it. After one is
+sent, that Santa gets no other wishlist notification for an hour; changes made during
+that hour produce a single notification when the hour is up.
+
+Devices: `Device(id, userId, sessionId, platform(ios|android), token, appVersion?, updatedAt)`.
+- `PUT /devices` links the push token to the session in the caller's access token.
+  Each session has at most one push token, and each push token belongs to one session:
+  re-registering a token under another session (e.g. a different user signs in on the
+  same phone) moves it.
+- The push token is deleted whenever its session ends: logout, a refresh-token reuse
+  revoking the family, suspension, or account deletion. So no separate "unregister"
+  endpoint is needed.
+- Tokens that APNs or FCM reject as invalid are deleted.
+
+**Text and language:** push notifications carry a message key and arguments (APNs
+`loc-key` / `loc-args`, FCM `body_loc_key` / `body_loc_args`), and each app turns them into
+text in the phone's language. The server holds no translations. Emails are English-only
+in v1.
 
 Delivery runs through background jobs (Hummingbird `Jobs`, Postgres driver), so API
 requests never wait on APNs, FCM, or email.
@@ -403,8 +509,9 @@ requests never wait on APNs, FCM, or email.
 - Base path `/v1`. JSON only. The contract is in `api/openapi.yaml`.
 - IDs: UUIDv7 strings. Timestamps: RFC 3339 UTC. Dates: `YYYY-MM-DD`.
 - Auth: `Authorization: Bearer <access token>` on everything except `/auth/*` and `/health`.
-- Edits send the whole object with `PUT` (group details, wishlist, exclusions). `PATCH /me`
-  is the only partial update, and none of its fields can be cleared.
+- Group details and exclusions are edited by sending the whole object with `PUT`.
+  Wishlists are edited one item at a time. `PATCH /me` is the only partial update, and
+  none of its fields can be cleared.
 - Optional fields are left out of responses rather than sent as `null`.
 - Errors: RFC 9457 `application/problem+json` with a machine-readable `code`:
 
@@ -414,7 +521,7 @@ requests never wait on APNs, FCM, or email.
 | `unauthenticated`, `token_expired` | 401 |
 | `forbidden`, `onboarding_required`, `account_suspended` | 403 |
 | `not_found` (also used for resources the caller can't see) | 404 |
-| `group_not_open`, `group_not_drawn`, `group_archived`, `group_full`, `already_member`, `organizer_cannot_leave`, `would_drop_below_minimum` | 409 |
+| `group_not_open`, `group_not_drawn`, `group_full`, `wishlist_full`, `secret_name_taken`, `setting_locked`, `already_member`, `organizer_cannot_leave`, `would_drop_below_minimum` | 409 |
 | `draw_infeasible` (body includes `drawProblems`, §6.7), `insertion_infeasible` | 422 |
 | `rate_limited` | 429 (with `Retry-After`) |
 
@@ -432,8 +539,7 @@ requests never wait on APNs, FCM, or email.
 | GET | `/me` | user | Profile + onboarding status |
 | PATCH | `/me` | user | Update display name, accept terms |
 | DELETE | `/me` | user | Delete account |
-| PUT | `/devices` | user | Register / refresh push token |
-| DELETE | `/devices/{token}` | user | Unregister push token |
+| PUT | `/devices` | user | Register / refresh this session's push token |
 | GET | `/groups` | user | My groups |
 | POST | `/groups` | user | Create a group (caller becomes organizer) |
 | GET | `/groups/{groupId}` | member | Group detail |
@@ -447,8 +553,12 @@ requests never wait on APNs, FCM, or email.
 | DELETE | `/groups/{groupId}/join-requests/{userId}` | organizer | Decline |
 | GET | `/groups/{groupId}/members` | member | List members |
 | DELETE | `/groups/{groupId}/members/{userId}` | organizer / self | Remove or leave |
+| PUT | `/groups/{groupId}/secret-name` | member | Change my secret name (secret-names groups, before the draw) |
+| POST | `/groups/{groupId}/wishlist-reminders` | organizer | Remind members without a wishlist |
 | GET | `/groups/{groupId}/wishlist` | member | My wishlist |
-| PUT | `/groups/{groupId}/wishlist` | member | Replace my wishlist |
+| POST | `/groups/{groupId}/wishlist/items` | member | Add an item |
+| PUT | `/groups/{groupId}/wishlist/items/{itemId}` | member | Replace an item |
+| DELETE | `/groups/{groupId}/wishlist/items/{itemId}` | member | Delete an item |
 | GET | `/groups/{groupId}/exclusions` | organizer | List exclusions |
 | PUT | `/groups/{groupId}/exclusions` | organizer | Replace exclusions (open only) |
 | POST | `/groups/{groupId}/draw` | organizer | Run the draw |

@@ -165,6 +165,9 @@ paths:
       tags: [Auth]
       operationId: logout
       summary: Revoke the current session
+      description: |
+        Requires a valid access token; if it has expired, refresh first. Revokes the
+        token's session and deletes the push token linked to it. Other sessions are not affected.
       responses:
         "204":
           description: Session revoked.
@@ -217,7 +220,11 @@ paths:
     put:
       tags: [Devices]
       operationId: registerDevice
-      summary: Register or refresh a push token
+      summary: Register or refresh this session's push token
+      description: |
+        Links the token to the session in the access token, replacing any previous token
+        for that session. If the token was linked to another session, it moves here.
+        The token is deleted automatically when the session ends (e.g. logout).
       requestBody:
         required: true
         content:
@@ -227,18 +234,6 @@ paths:
         "204":
           description: Registered.
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-
-  /devices/{token}:
-    delete:
-      tags: [Devices]
-      operationId: unregisterDevice
-      summary: Unregister a push token
-      parameters:
-        - $ref: "#/components/parameters/DeviceToken"
-      responses:
-        "204":
-          description: Unregistered (also returned if the token was unknown).
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   # ---------------------------------------------------------------- Groups
@@ -263,7 +258,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/GroupInput" }
+            schema: { $ref: "#/components/schemas/CreateGroupRequest" }
       responses:
         "201":
           description: Created.
@@ -369,7 +364,12 @@ paths:
       description: |
         Open group: the caller becomes a member (200).
         Drawn group: a join request is created for the organizer to decide (202).
-        Idempotent in both cases.
+        Idempotent in both cases. Secret-names groups need `secretName` (spec §5.6).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JoinGroupRequest" }
       responses:
         "200":
           description: Joined.
@@ -381,6 +381,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/JoinRequestStatus" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -488,7 +489,49 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /groups/{groupId}/secret-name:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    put:
+      tags: [Members]
+      operationId: changeMySecretName
+      summary: Change my secret name (secret-names groups, before the draw)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SecretNameRequest" }
+      responses:
+        "200":
+          description: Updated; the group shows my new secret name.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
   # ---------------------------------------------------------------- Wishlists
+  /groups/{groupId}/wishlist-reminders:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    post:
+      tags: [Wishlists]
+      operationId: sendWishlistReminders
+      summary: Remind members without a wishlist (organizer)
+      description: |
+        Pushes a reminder to every member with no wishlist items. The response never says
+        who they are, or how many. At most once per 24 hours per group.
+      responses:
+        "202":
+          description: Reminders queued.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
   /groups/{groupId}/wishlist:
     parameters:
       - $ref: "#/components/parameters/GroupId"
@@ -506,26 +549,66 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-    put:
+
+  /groups/{groupId}/wishlist/items:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+    post:
       tags: [Wishlists]
-      operationId: replaceMyWishlist
-      summary: Replace my wishlist
+      operationId: addWishlistItem
+      summary: Add an item to my wishlist
+      description: Fails with `wishlist_full` at 50 items.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/WishlistInput" }
+            schema: { $ref: "#/components/schemas/WishlistItemInput" }
       responses:
-        "200":
-          description: Saved wishlist.
+        "201":
+          description: Added.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Wishlist" }
+              schema: { $ref: "#/components/schemas/WishlistItem" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+
+  /groups/{groupId}/wishlist/items/{itemId}:
+    parameters:
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/ItemId"
+    put:
+      tags: [Wishlists]
+      operationId: replaceWishlistItem
+      summary: Replace one of my wishlist items
+      description: Full replacement; omitting `url` or `note` clears it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WishlistItemInput" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WishlistItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Wishlists]
+      operationId: deleteWishlistItem
+      summary: Delete one of my wishlist items
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   # ---------------------------------------------------------------- Exclusions
   /groups/{groupId}/exclusions:
@@ -640,17 +723,17 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    ItemId:
+      name: itemId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     InviteCode:
       name: code
       in: path
       required: true
       description: 8-character Crockford base32 code, case-insensitive.
       schema: { type: string, minLength: 8, maxLength: 8 }
-    DeviceToken:
-      name: token
-      in: path
-      required: true
-      schema: { type: string, minLength: 1, maxLength: 4096 }
 
   responses:
     BadRequest:
@@ -675,7 +758,7 @@ components:
           schema: { $ref: "#/components/schemas/Problem" }
     Conflict:
       description: |
-        State conflict (`group_not_open`, `group_not_drawn`, `group_archived`, `group_full`,
+        State conflict (`group_not_open`, `group_not_drawn`, `group_full`, `wishlist_full`, `secret_name_taken`, `setting_locked`,
         `already_member`, `organizer_cannot_leave`, `would_drop_below_minimum`).
       content:
         application/problem+json:
@@ -769,11 +852,10 @@ components:
           example: 900
     AuthResponse:
       type: object
-      required: [tokens, user, isNewUser]
+      required: [tokens, user]
       properties:
         tokens: { $ref: "#/components/schemas/TokenPair" }
         user: { $ref: "#/components/schemas/Me" }
-        isNewUser: { type: boolean }
 
     # ------------------------------------------------------------ Me
     AuthProvider:
@@ -814,7 +896,7 @@ components:
     # ------------------------------------------------------------ Groups
     GroupState:
       type: string
-      enum: [open, drawn, archived]
+      enum: [open, drawn]
     MemberRole:
       type: string
       enum: [organizer, member]
@@ -833,23 +915,63 @@ components:
           pattern: "^[A-Z]{3}$"
           description: ISO 4217 code.
           example: EUR
+    SecretName:
+      type: string
+      minLength: 1
+      maxLength: 30
+      description: Trimmed; unique within the group, case-insensitively.
     GroupInput:
       type: object
-      required: [name, exchangeDate]
+      description: Used to replace group details (organizer).
+      required: [name, exchangeDate, secretNames]
       properties:
         name: { type: string, minLength: 1, maxLength: 80 }
         description: { type: string, maxLength: 1000 }
         budget: { $ref: "#/components/schemas/Budget" }
-        exchangeDate: { type: string, format: date }
+        exchangeDate:
+          type: string
+          format: date
+          description: Calendar date, no timezone. Must not be before yesterday (UTC).
+        secretNames:
+          type: boolean
+          description: Can only change while the organizer is the only member (`setting_locked`).
+    CreateGroupRequest:
+      type: object
+      description: "`mySecretName` is required when `secretNames` is true, and must be omitted otherwise."
+      required: [name, exchangeDate, secretNames]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        description: { type: string, maxLength: 1000 }
+        budget: { $ref: "#/components/schemas/Budget" }
+        exchangeDate:
+          type: string
+          format: date
+          description: Calendar date, no timezone. Must not be before yesterday (UTC).
+        secretNames: { type: boolean }
+        mySecretName: { $ref: "#/components/schemas/SecretName" }
+    JoinGroupRequest:
+      type: object
+      description: "`secretName` is required for secret-names groups, and must be omitted otherwise."
+      properties:
+        secretName: { $ref: "#/components/schemas/SecretName" }
+    SecretNameRequest:
+      type: object
+      required: [secretName]
+      properties:
+        secretName: { $ref: "#/components/schemas/SecretName" }
     Group:
       type: object
-      required: [id, name, exchangeDate, state, myRole, organizer, memberCount, inviteCode, createdAt]
+      required: [id, name, exchangeDate, secretNames, state, myRole, organizer, memberCount, inviteCode, createdAt]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         description: { type: string }
         budget: { $ref: "#/components/schemas/Budget" }
         exchangeDate: { type: string, format: date }
+        secretNames: { type: boolean }
+        mySecretName:
+          type: string
+          description: My own secret name (secret-names groups only).
         state: { $ref: "#/components/schemas/GroupState" }
         myRole: { $ref: "#/components/schemas/MemberRole" }
         organizer: { $ref: "#/components/schemas/Member" }
@@ -868,13 +990,16 @@ components:
     # ------------------------------------------------------------ Invites
     InvitePreview:
       type: object
-      required: [groupName, organizerName, memberCount, exchangeDate, state, myStatus]
+      required: [groupName, organizerName, memberCount, exchangeDate, state, secretNames, myStatus]
       properties:
         groupName: { type: string }
         organizerName: { type: string }
         memberCount: { type: integer }
         exchangeDate: { type: string, format: date }
         state: { $ref: "#/components/schemas/GroupState" }
+        secretNames:
+          type: boolean
+          description: If true, the app must ask for a secret name before joining.
         myStatus:
           type: string
           enum: [none, pending, member]
@@ -918,12 +1043,17 @@ components:
     # ------------------------------------------------------------ Members
     Member:
       type: object
-      required: [userId, displayName, role, joinedAt]
+      description: Never includes a secret name or join time (spec §5.6).
+      required: [userId, displayName, role]
       properties:
         userId: { type: string, format: uuid }
         displayName: { type: string }
         role: { $ref: "#/components/schemas/MemberRole" }
-        joinedAt: { type: string, format: date-time }
+        hasWishlist:
+          type: boolean
+          description: |
+            Whether the member has at least one wishlist item. Present only in plain groups;
+            omitted in secret-names groups because it could reveal who the giftee is.
     MemberList:
       type: object
       required: [members]
@@ -933,22 +1063,27 @@ components:
           items: { $ref: "#/components/schemas/Member" }
 
     # ------------------------------------------------------------ Wishlists
-    WishlistItem:
+    WishlistItemInput:
       type: object
       required: [title]
       properties:
         title: { type: string, minLength: 1, maxLength: 200 }
-        url: { type: string, format: uri, maxLength: 2000 }
+        url:
+          type: string
+          format: uri
+          maxLength: 2000
+          description: http or https only.
         note: { type: string, maxLength: 500 }
-    WishlistInput:
+    WishlistItem:
       type: object
-      required: [items]
+      required: [id, title, createdAt, updatedAt]
       properties:
-        items:
-          type: array
-          maxItems: 50
-          description: Order is preserved.
-          items: { $ref: "#/components/schemas/WishlistItem" }
+        id: { type: string, format: uuid }
+        title: { type: string }
+        url: { type: string, format: uri }
+        note: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
     Wishlist:
       type: object
       required: [userId, items]
@@ -956,8 +1091,8 @@ components:
         userId: { type: string, format: uuid }
         items:
           type: array
+          description: In the order they were added. At most 50.
           items: { $ref: "#/components/schemas/WishlistItem" }
-        updatedAt: { type: string, format: date-time }
 
     # ------------------------------------------------------------ Exclusions
     Exclusion:
@@ -1010,7 +1145,22 @@ components:
           items: { type: string, format: uuid }
     Assignment:
       type: object
-      required: [giftee, wishlist]
+      description: |
+        Deliberately carries no user ID, item IDs, or timestamps, so a giftee behind a
+        secret name can't be matched to the member list (spec §5.6).
+      required: [gifteeName, isSecretName, wishlist]
       properties:
-        giftee: { $ref: "#/components/schemas/Member" }
-        wishlist: { $ref: "#/components/schemas/Wishlist" }
+        gifteeName:
+          type: string
+          description: The giftee's secret name in secret-names groups, otherwise their display name.
+        isSecretName: { type: boolean }
+        wishlist:
+          type: array
+          items: { $ref: "#/components/schemas/GifteeWishlistItem" }
+    GifteeWishlistItem:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string }
+        url: { type: string, format: uri }
+        note: { type: string }
