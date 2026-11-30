@@ -1,6 +1,6 @@
 # Secret Santa: Product & Server Specification (v1)
 
-Status: **Draft** · Last updated: 2026-11-27
+Status: **Final (v1)** · Last updated: 2026-11-30
 
 This document is the source of truth for v1 behaviour. The API contract lives in
 [`api/openapi.yaml`](../api/openapi.yaml) and must stay consistent with this spec.
@@ -202,6 +202,8 @@ Group        id, name, description?, budgetAmountMinor?, currency?, exchangeDate
 Membership   groupId, userId, role(organizer|member), secretName?, joinedAt
              PK(groupId, userId)
              UNIQUE(groupId, lower(secretName))   -- set only in secret-names groups
+             -- joinedAt is stored (used for ownership transfer, §3.3) but never
+             -- returned by the API (§5.6)
 JoinRequest  groupId, userId, secretName?, createdAt
              PK(groupId, userId)
 Exclusion    groupId, userLow, userHigh            -- stored ordered, symmetric
@@ -340,9 +342,13 @@ one behaviour to build and test:
 4. `hasWishlist` is left out in secret-names groups (otherwise, if only Bob has no
    wishlist and my giftee's is empty, my giftee is Bob). Reminders replace it (§5.3).
 
-**What the server can't hide:** clues people give themselves (their choice of name or
-what they put on their wishlist), and the newcomer case described for `insert` in §5.4.
-Both are part of the game.
+**What the server can't hide:**
+- Clues people give themselves (their choice of name, or what they put on their wishlist).
+- The newcomer case described for `insert` in §5.4.
+- When a member leaves after the draw, their Santa gets "Your giftee has changed" and so
+  learns which secret name belonged to the person who left. Harmless, since they've gone.
+
+All of these are accepted as part of the game.
 
 ---
 
