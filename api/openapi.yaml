@@ -285,16 +285,20 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-    put:
+    patch:
       tags: [Groups]
       operationId: updateGroup
-      summary: Replace group details (organizer)
-      description: Full replacement; omitting `description` or `budget` clears it.
+      summary: Update group details (organizer)
+      description: |
+        Partial update: only the fields sent change. Every field sent is validated; if any
+        fails, nothing is saved and `errors` lists each bad field. A sent `exchangeDate`
+        must not be before yesterday (UTC); an unsent one is not checked. Use `clear` to
+        remove `description` or `budget` (spec §5.3).
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/GroupInput" }
+            schema: { $ref: "#/components/schemas/GroupUpdate" }
       responses:
         "200":
           description: Updated group.
@@ -326,14 +330,13 @@ paths:
       summary: Replace the invite code (organizer)
       responses:
         "200":
-          description: Group with the new invite code.
+          description: Group with the new invite code. The old code stops working immediately.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Group" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
 
   # ---------------------------------------------------------------- Invites
   /invites/{code}:
@@ -363,8 +366,10 @@ paths:
       summary: Join an open group, or request to join a drawn group
       description: |
         Open group: the caller becomes a member (200).
-        Drawn group: a join request is created for the organizer to decide (202).
-        Idempotent in both cases. Secret-names groups need `secretName` (spec §5.6).
+        Drawn group: a join request is created for the organizer to decide (202); repeating
+        it while pending returns the same 202.
+        Already a member: `already_member` (409). Group at capacity, counting pending
+        requests: `group_full` (409). Secret-names groups need `secretName` (spec §5.6).
       requestBody:
         required: false
         content:
@@ -430,9 +435,12 @@ paths:
       operationId: approveJoinRequest
       summary: Approve a join request by inserting the newcomer or redrawing (organizer)
       description: |
+        Drawn group (`mode` required):
         `insert`: picks a random X → Y with X → N and N → Y allowed and makes it X → N → Y.
         Only X's giftee changes. Fails with `insertion_infeasible` if no such X exists.
         `redraw`: full draw over all members plus the newcomer.
+        Open group (a request left over after a reset, spec §5.4 step 4): omit `mode`;
+        the requester becomes a member, or `group_full` if there's no room.
         On any failure nothing changes and the request stays pending.
       requestBody:
         required: true
@@ -441,7 +449,7 @@ paths:
             schema: { $ref: "#/components/schemas/ApproveJoinRequest" }
       responses:
         "200":
-          description: Approved; the newcomer is now a member with a giftee.
+          description: Approved; the newcomer is now a member (with a giftee, if the group is drawn).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Group" }
@@ -462,7 +470,7 @@ paths:
       summary: List members
       responses:
         "200":
-          description: Members ordered by join time.
+          description: Members sorted by display name. Join times are never exposed (spec §5.6).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MemberList" }
@@ -675,7 +683,9 @@ paths:
       tags: [Draw]
       operationId: resetDraw
       summary: Reset the draw (organizer)
-      description: Deletes all assignments; pending join requests become members.
+      description: |
+        Deletes all assignments and reopens the group. Pending join requests become members,
+        oldest first, while there's room under `maxMembers`; any that don't fit stay pending.
       responses:
         "200":
           description: Group is open again.
@@ -791,7 +801,7 @@ components:
         detail: { type: string }
         code:
           type: string
-          description: Machine-readable error code (see spec §11).
+          description: Machine-readable error code (see spec §10).
           example: draw_infeasible
         drawProblems:
           type: array
@@ -866,7 +876,7 @@ components:
       required: [id, needsOnboarding, currentTermsVersion, providers]
       properties:
         id: { type: string, format: uuid }
-        displayName: { type: string, minLength: 1, maxLength: 50 }
+        displayName: { type: string, minLength: 1, maxLength: 100 }
         email: { type: string, format: email }
         acceptedTermsVersion: { type: integer }
         currentTermsVersion: { type: integer }
@@ -879,7 +889,7 @@ components:
     UpdateMeRequest:
       type: object
       properties:
-        displayName: { type: string, minLength: 1, maxLength: 50 }
+        displayName: { type: string, minLength: 1, maxLength: 100 }
         acceptedTermsVersion: { type: integer }
 
     # ------------------------------------------------------------ Devices
@@ -920,10 +930,9 @@ components:
       minLength: 1
       maxLength: 30
       description: Trimmed; unique within the group, case-insensitively.
-    GroupInput:
+    GroupUpdate:
       type: object
-      description: Used to replace group details (organizer).
-      required: [name, exchangeDate, secretNames]
+      description: Partial update of group details (organizer). Only fields sent are changed.
       properties:
         name: { type: string, minLength: 1, maxLength: 80 }
         description: { type: string, maxLength: 1000 }
@@ -931,10 +940,19 @@ components:
         exchangeDate:
           type: string
           format: date
-          description: Calendar date, no timezone. Must not be before yesterday (UTC).
+          description: Calendar date, no timezone. If sent, must not be before yesterday (UTC).
         secretNames:
           type: boolean
-          description: Can only change while the organizer is the only member (`setting_locked`).
+          description: |
+            Can only change while the organizer is the only member (`setting_locked`).
+            Sending the current value is always allowed.
+        clear:
+          type: array
+          description: Optional fields to remove. A field can't be both sent and cleared.
+          uniqueItems: true
+          items:
+            type: string
+            enum: [description, budget]
     CreateGroupRequest:
       type: object
       description: "`mySecretName` is required when `secretNames` is true, and must be omitted otherwise."
@@ -1029,15 +1047,16 @@ components:
           items: { $ref: "#/components/schemas/JoinRequest" }
     ApproveJoinRequest:
       type: object
-      required: [mode]
       properties:
         mode:
           type: string
           enum: [insert, redraw]
+          description: Required for drawn groups; must be omitted for open groups.
         excludedUserIds:
           type: array
-          maxItems: 29
-          description: Existing members the newcomer must not be paired with; added to the group's exclusions.
+          description: |
+            Existing members the newcomer must not be paired with; added to the group's exclusions.
+            At most `maxMembers` − 1 entries, and the total stays within `maxExclusions` (server configuration).
           items: { type: string, format: uuid }
 
     # ------------------------------------------------------------ Members
@@ -1108,6 +1127,8 @@ components:
       properties:
         exclusions:
           type: array
+          maxItems: 100
+          description: At most `maxExclusions` pairs (server configuration, default 100).
           items: { $ref: "#/components/schemas/Exclusion" }
 
     ExclusionsResponse:

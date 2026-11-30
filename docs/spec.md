@@ -1,6 +1,6 @@
 # Secret Santa: Product & Server Specification (v1)
 
-Status: **Final (v1)** · Last updated: 2026-11-30
+Status: **Final (v1), revised after review** · Last updated: 2026-11-30
 
 This document is the source of truth for v1 behaviour. The API contract lives in
 [`api/openapi.yaml`](../api/openapi.yaml) and must stay consistent with this spec.
@@ -95,7 +95,8 @@ AppleToken    userId, refreshToken          -- only used to revoke on deletion
 
 ### 3.2 Onboarding
 - `displayName` comes from Google, from Apple (first sign-in only), or is missing for
-  email sign-in.
+  email sign-in. It is 1–100 characters, trimmed. A longer name from a provider is
+  truncated to 100 characters.
 - `acceptedTermsVersion` must equal the server's current terms version.
 - `GET /me` returns `needsOnboarding: true` when either is missing or out of date.
   Group endpoints return `403 onboarding_required` until onboarding is done.
@@ -112,8 +113,9 @@ AppleToken    userId, refreshToken          -- only used to revoke on deletion
 
 ### 3.4 Suspended users
 If `suspendedAt` is set (manually, by the operator), sign-in and refresh return
-`403 account_suspended`, and all the user's sessions are revoked. Because access tokens
-are stateless (§4.1), the suspension takes full effect within 15 minutes.
+`403 account_suspended`, and all the user's sessions are revoked. Every request checks
+the user row (§4.1), so the suspension takes effect immediately, and any request made
+with an existing access token also returns `403 account_suspended`.
 
 ---
 
@@ -131,10 +133,17 @@ All three providers end the same way: the server issues **its own** token pair.
 - **Reuse detection**: if a refresh token that was already rotated is used again, the
   whole session family is revoked, and the user must sign in again.
 - Only `SHA-256(refreshToken)` is stored.
-- Access tokens are **stateless**: ordinary requests only verify the signature and expiry,
-  with no database lookup. The session row is checked only on refresh and logout.
-  Consequence: after logout or suspension, an already-issued access token keeps working
-  until it expires (at most 15 minutes), but it can't be refreshed.
+- Access tokens are **checked against the database on every request**. After the
+  signature and expiry are verified, one primary-key lookup loads the session (`sid`) and
+  its user:
+  - expired token → `401 token_expired`;
+  - session revoked or missing, or user deleted → `401 unauthenticated`;
+  - user suspended → `403 account_suspended`;
+  - otherwise the user row is attached to the request and also drives the onboarding gate
+    (§3.2).
+
+  So logout, refresh-token reuse, suspension, and account deletion take effect
+  immediately, not when the access token expires.
 
 ### 4.1.1 Logout
 `POST /auth/logout` requires a **valid** (unexpired) access token and has no body. If the
@@ -166,14 +175,24 @@ session manager (§2.2).
    address has an account.
 2. The server creates an `EmailChallenge` with a 256-bit link token and a 6-digit code.
    Only hashes are stored. It expires after **15 minutes** and can be used once.
+   **Only the newest challenge per email is live:** starting a new one consumes any
+   earlier unused challenge for that address, so only the latest email's link and code
+   work. Redeeming an old one returns `401 unauthenticated`, and the app says "This link
+   has expired; use the latest email."
+   Emails are normalized by trimming and lowercasing. No provider-specific rewriting
+   (dots, `+tags`) is done.
 3. The email contains:
    - The link `https://<domain>/auth/email?t=<token>`, which is a Universal Link /
      App Link, so it opens the app if installed.
    - The code, for when the email is read on a different device.
 4. Redeeming:
    - Link: the app calls `POST /auth/email/verify { token }`.
-   - Code: the app calls `POST /auth/email/verify { email, code }`. After **5 wrong
-     codes** the challenge is burned.
+   - Code: the app calls `POST /auth/email/verify { email, code }`. The code is checked
+     against that email's live challenge only. After **5 wrong codes** the challenge is
+     burned, and the user starts again. With the start limit below, that's at most 25
+     guesses per hour against 10⁶ codes.
+   - A successful redemption proves the address, so the email identity counts as
+     **verified** for account linking (§4.5).
 5. **A `GET` never consumes a token.** The `/auth/email` web page only shows
    "Open in the app, or enter code XXXXXX". This keeps email link scanners from using
    up the token.
@@ -223,7 +242,7 @@ WishlistItem id, groupId, userId, title, url?, note?, createdAt, updatedAt
 | Action | open | drawn |
 |---|---|---|
 | Join via invite | ✅ joins immediately | ✅ creates a join request (§5.4) |
-| Decide a join request | — | ✅ (organizer) |
+| Decide a join request | ✅ leftovers only (§5.4 step 4) | ✅ (organizer) |
 | Leave / remove member | ✅ | ✅ with repair (§6.4) |
 | Edit group details | ✅ | ✅ |
 | Edit exclusions | ✅ | ❌ (only through join approval) |
@@ -243,15 +262,32 @@ apps show groups whose exchange date has passed under "Past".
 - Budget is optional and **informational only**: the server checks its format and never
   enforces it. `budgetAmountMinor` is an integer in minor units (cents), and `currency`
   is an ISO 4217 code. Both are present or both are absent. A single amount, not a range.
-- Exchange date is required and is a calendar date with no timezone. On create and edit
-  it can't be in the past. To allow for time zones, "the past" means before *yesterday*
-  in UTC.
-- Members: **3 to 30**. Up to 30 can join; at least 3 are needed to draw.
+- Exchange date is required and is a calendar date with no timezone. A date that is
+  sent, on create or edit, can't be in the past. To allow for time zones, "the past"
+  means before *yesterday* in UTC. A date that isn't sent isn't checked, so a group whose
+  date has passed can still have its other details edited.
+- **Editing group details** (`PATCH /groups/{id}`, organizer) is a partial update: only
+  the fields sent are changed. Every field sent is validated, and if any of them fails
+  the whole request is rejected with `400 validation_failed` listing each bad field, and
+  nothing is saved. `description` and `budget` are removed by naming them in
+  `clear: ["description", "budget"]`. Naming a field in `clear` and also sending it is a
+  `400`. `secretNames` can be sent only while the organizer is the only member
+  (`409 setting_locked` after that, unless the value sent equals the current one).
+- Members: **3 to `maxMembers`**, where `maxMembers` is server configuration (default 30).
+  At least 3 are needed to draw. Every limit check reads this one value.
+- **Capacity:** pending join requests count against the limit, so a group is full when
+  `members + pending join requests = maxMembers`. When it's full, joining an open group and
+  requesting to join a drawn group both return `409 group_full`. As a result, approving a
+  request can never push a group over the limit. To make room, the organizer declines a
+  request or removes a member.
 - Invite code: 8 characters from Crockford base32 (no I, L, O, U), about 40 bits. Every
   member can see and share it; only the organizer can rotate it. Codes are entered
   case-insensitively.
 - Invite link: `https://<domain>/join/<code>` (Universal Link / App Link).
 - Joining requires being signed in, and is rate-limited (10 failed code lookups / hour / user).
+- There are no personal invitations. Anyone with the code can join, and people who are
+  already members are rejected: `POST /invites/{code}/join` by an existing member returns
+  `409 already_member`.
 - Wishlist: **one per user per group**, edited **one item at a time** (add, replace,
   delete). Each call only ever touches the caller's own items. At most 50 items
   (`409 wishlist_full`). `title` 1–200 characters, `url` an optional http(s) URL of at
@@ -266,6 +302,8 @@ apps show groups whose exchange date has passed under "Past".
   a reminder to everyone without a wishlist (`POST /groups/{id}/wishlist-reminders`),
   without seeing who they are, or even how many. At most once per 24 hours per group (`429`).
 - **Member list:** sorted by display name, with no join times (§5.6).
+- Exclusions: at most `maxExclusions` pairs per group (configuration, default 100;
+  `400 validation_failed` above it).
 - Exclusions are managed and seen only by the organizer. Both IDs must be current
   members, and a member can't be excluded from themselves (`400 validation_failed`).
 - Every exclusions response includes a **draw check** (§6.7), so the organizer finds out
@@ -273,12 +311,13 @@ apps show groups whose exchange date has passed under "Past".
 
 ### 5.4 Joining a drawn group (join requests)
 1. `POST /invites/{code}/join` on a drawn group creates a `JoinRequest` and returns
-   `202 { status: pending }`. Repeating the call is idempotent. If the group already
-   has 30 members, it returns `409 group_full`.
+   `202 { status: pending }`. Repeating the call while the request is pending returns
+   the same `202`. If the group is at capacity (§5.3), it returns `409 group_full`.
 2. The organizer is notified, and sees pending requests in `GET /groups/{id}/join-requests`.
 3. The organizer either declines the request (`DELETE …/join-requests/{userId}`, which
    notifies the requester) or approves it:
-   `POST …/join-requests/{userId}/approve { mode, excludedUserIds? }`.
+   `POST …/join-requests/{userId}/approve { mode, excludedUserIds? }`. In a drawn group,
+   `mode` is required (`400 validation_failed` without it).
    - `excludedUserIds`: existing members the newcomer must not be paired with. These
      are added to the group's exclusions permanently.
    - `mode = insert`: the server picks a random member X, with current giftee Y, such
@@ -293,8 +332,15 @@ apps show groups whose exchange date has passed under "Past".
    - **In secret-names groups, `insert` gives the newcomer away to X** (X's new giftee is
      obviously the person who just appeared in the member list). The apps should
      recommend `redraw` there; the server allows both.
-4. If the draw is reset (§6.5) while requests are pending, those requesters become
-   members automatically, since anyone can join an open group.
+4. **Whenever a group returns to `open`** (a reset by the organizer §6.5, a failed repair
+   §6.4, or an account deletion §3.3), pending requests are turned into memberships
+   automatically, oldest first, as long as there's room under `maxMembers`, because
+   anyone can join an open group. Capacity already counts pending requests (§5.3), so
+   normally they all fit. The exception is when `maxMembers` was lowered in configuration;
+   then any requests that don't fit stay pending.
+   In an `open` group, the organizer approves a leftover request with no `mode` (the
+   requester simply becomes a member, with `409 group_full` if there's still no room)
+   or declines it. `excludedUserIds` may still be sent.
 5. A requester isn't a member until approved. They can't see the group, and the group
    doesn't appear in `GET /groups`. `GET /invites/{code}` shows their status as `pending`.
 
@@ -323,6 +369,8 @@ at the exchange.
   members and pending join requests (`409 secret_name_taken`). Can be changed with
   `PUT /groups/{id}/secret-name` until the draw (`409 group_not_open` after).
 - In plain groups, sending a secret name is a `400`.
+- A secret name is only a label. Members are always identified by their user ID (the
+  `Membership` key), never by secret name, so renaming one changes nothing else.
 
 **What each person sees**
 | Where | Shows |
@@ -355,7 +403,7 @@ All of these are accepted as part of the game.
 ## 6. The draw
 
 ### 6.1 Inputs and constraints
-- Members `M` (3 ≤ n ≤ 30), and the symmetric exclusion set `E`.
+- Members `M` (3 ≤ n ≤ `maxMembers`), and the symmetric exclusion set `E`.
 - Allowed edges: `g → r` where `g ≠ r` and `{g, r} ∉ E`.
 - Each member gives exactly once and receives exactly once.
 
@@ -387,18 +435,24 @@ The same function serves the initial draw, redraws (§5.4, §6.4), and the reset
 Let `X → L → Y` be the chain through the leaving member `L`.
 1. If `n − 1 < 3`, the leave is rejected with `409 would_drop_below_minimum`. The
    organizer can delete the group or reset the draw instead. For account deletion,
-   the group is reset to `open`.
+   the group is reset to `open` (with the same steps as §6.5).
 2. If `X → Y` is allowed (not excluded, `X ≠ Y`): delete `X→L` and `L→Y` and insert
    `X→Y`. Only X's giftee and Y's Santa change.
 3. Otherwise: run a full redraw (§6.2) over the remaining members. If that is
-   infeasible, reset the group to `open` and notify the organizer.
+   infeasible, reset the group to `open` (with the same steps as §6.5) and notify the
+   organizer.
 4. Notifications: X gets "Your giftee has changed" and Y gets "Your Santa has changed".
    After a full redraw, everyone gets "Names have been redrawn" instead.
 
 ### 6.5 Reset
-`DELETE /groups/{id}/draw` (organizer, `drawn` only) deletes all assignments, sets the
-state to `open`, turns pending join requests into memberships (§5.4), and notifies all
-members.
+`DELETE /groups/{id}/draw` (organizer, `drawn` only) runs these steps in one transaction:
+1. Delete all assignments and set the state to `open`.
+2. Turn pending join requests into memberships, oldest first, while there's room under
+   `maxMembers`. Requests that don't fit stay pending for the organizer (§5.4 step 4).
+3. Notify all members ("draw reset"), and each converted requester ("request approved").
+
+The same steps run whenever a group returns to `open` for any other reason: a failed
+repair (§6.4) or an account deletion (§3.3).
 
 ### 6.6 Data
 ```
@@ -488,7 +542,19 @@ would keep its key on the same machine as the data, so it would add little.
 **Wishlist-update coalescing:** the first add, edit, or delete schedules one notification
 15 minutes later, and further changes before it's sent are folded into it. After one is
 sent, that Santa gets no other wishlist notification for an hour; changes made during
-that hour produce a single notification when the hour is up.
+that hour produce a single notification when the hour is up. The timers belong to the
+Santa→giftee pair, so a new Santa (after insert, repair, or redraw) starts with fresh ones.
+
+**Recipients are resolved when a job runs, not when it's queued.** A job stores the
+event (group, subject member), not a list of recipients. When it runs, it works out who
+should get it from the current data. If nobody qualifies any more, it's dropped. For
+example:
+- "Giftee updated their wishlist" goes to whoever is that giftee's Santa *now*. If the
+  group has been reset or the giftee has left, it's dropped.
+- A wishlist reminder skips anyone who has since left or added an item.
+- "Giftee changed" / "Santa changed" are dropped if the group is no longer drawn.
+- Anything for a group that has since been deleted is dropped, except "Group deleted",
+  whose recipients are stored with the job because the group is already gone.
 
 Devices: `Device(id, userId, sessionId, platform(ios|android), token, appVersion?, updatedAt)`.
 - `PUT /devices` links the push token to the session in the caller's access token.
@@ -514,10 +580,14 @@ requests never wait on APNs, FCM, or email.
 
 - Base path `/v1`. JSON only. The contract is in `api/openapi.yaml`.
 - IDs: UUIDv7 strings. Timestamps: RFC 3339 UTC. Dates: `YYYY-MM-DD`.
-- Auth: `Authorization: Bearer <access token>` on everything except `/auth/*` and `/health`.
-- Group details and exclusions are edited by sending the whole object with `PUT`.
-  Wishlists are edited one item at a time. `PATCH /me` is the only partial update, and
-  none of its fields can be cleared.
+- Auth: `Authorization: Bearer <access token>` on everything except `/health` and the
+  sign-in endpoints under `/auth/*`. `/auth/logout` is the exception under `/auth/*`: it
+  requires a valid access token (§4.1.1).
+- Partial updates use `PATCH`: `PATCH /me` (no field can be cleared) and
+  `PATCH /groups/{id}` (fields removed via `clear`, §5.3). Exclusions are replaced whole
+  with `PUT`. Wishlists are edited one item at a time.
+- Validation is all-or-nothing: every field sent is checked, every failure is listed in
+  `errors`, and nothing is saved if any field fails.
 - Optional fields are left out of responses rather than sent as `null`.
 - Errors: RFC 9457 `application/problem+json` with a machine-readable `code`:
 
@@ -549,7 +619,7 @@ requests never wait on APNs, FCM, or email.
 | GET | `/groups` | user | My groups |
 | POST | `/groups` | user | Create a group (caller becomes organizer) |
 | GET | `/groups/{groupId}` | member | Group detail |
-| PUT | `/groups/{groupId}` | organizer | Replace details |
+| PATCH | `/groups/{groupId}` | organizer | Update details (partial) |
 | DELETE | `/groups/{groupId}` | organizer | Delete group |
 | POST | `/groups/{groupId}/invite-code` | organizer | Rotate invite code |
 | GET | `/invites/{code}` | user | Preview a group, and my status in it |
@@ -586,7 +656,7 @@ Web routes served by the server, outside the API: `/.well-known/apple-app-site-a
 - **Email:** a transactional email provider (Postmark recommended), with SPF, DKIM,
   and DMARC set up on the domain.
 - **Push:** APNs token-based auth (`.p8`), and FCM HTTP v1 with a service account.
-- **Environments:** local (Docker Postgres) and production. Add staging when it's needed.
+- **Environments:** local (Postgres in Apple `container`) and production. Add staging when it's needed.
 
 ---
 

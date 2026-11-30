@@ -32,7 +32,7 @@ S1 doesn't depend on anything, so it can be built alongside S0 or S2.
 - Hummingbird 2 app with configuration loaded from the environment, and `GET /health`.
 - OpenAPI generator wired to `api/openapi.yaml`. Endpoints that haven't been built return `501`.
 - Error middleware producing RFC 9457 problem+json with `code`.
-- Postgres connection (`postgres-nio`), a migrations runner, and local Postgres via Docker Compose.
+- Postgres connection (`postgres-nio`), a migrations runner, and local Postgres via Apple `container` (a script to start and stop it).
 - Test helpers: start the app against a fresh test database.
 
 **Done when:** `GET /health` returns 204 in a test, and migrations run on an empty database.
@@ -46,7 +46,7 @@ S1 doesn't depend on anything, so it can be built alongside S0 or S2.
 - Repair after a leave: X → L → Y becomes X → Y, else full redraw (§6.4).
 - Injectable random number generator, so tests can be deterministic.
 
-**Done when:** tests cover, for 3 to 30 members, that every result is valid (each gives once and
+**Done when:** tests cover, for 3 to 30 members (the default `maxMembers`), that every result is valid (each gives once and
 receives once, nobody gets themselves, no exclusion is broken); that impossible inputs are
 reported with the right members; and that insert and repair change only the expected pairs.
 
@@ -54,11 +54,13 @@ reported with the right members; and that insert and repair change only the expe
 **Goal:** users exist and can hold sessions (§3, §4.1).
 - Tables: users, auth identities, sessions.
 - Access JWT issue and verify; refresh-token rotation with reuse detection; logout.
-- Auth middleware; suspended-user check; onboarding gate.
+- Auth middleware: verify the JWT, then load the session and user on every request (§4.1),
+  covering revoked sessions, deleted users, suspension, and the onboarding gate.
 - `GET /me`, `PATCH /me`.
 - Account resolution and linking by verified email (§4.5), as a shared service that S3 and S4 call.
 
-**Done when:** tests cover token expiry, rotation, reuse revoking the family, and the onboarding gate.
+**Done when:** tests cover token expiry, rotation, reuse revoking the family, the onboarding gate,
+and that an access token stops working immediately after logout, suspension, or user deletion.
 (Users are created by test helpers here; real sign-in arrives in S3 and S4.)
 
 ## S3: Magic link sign-in
@@ -83,8 +85,9 @@ Real credentials are only needed at S10.
 
 ## S5: Groups, membership & wishlists
 **Goal:** everything before the draw (§5.1–5.3, §5.5 for open groups).
-- Groups: create, list, detail, replace, delete; invite codes and rotation.
-- `GET /invites/{code}`, `POST /invites/{code}/join` (open groups), with the 30-member limit.
+- Groups: create, list, detail, partial update (`PATCH`, all-or-nothing validation, `clear`),
+  delete; invite codes and rotation.
+- `GET /invites/{code}`, `POST /invites/{code}/join` (open groups), with the `maxMembers` limit (pending join requests count against it).
 - Members list; leave and remove (open groups).
 - Own wishlist: `GET`, plus add / replace / delete one item.
 - Secret names (§5.6): the group setting, choosing a name on create/join, changing it, uniqueness.
@@ -109,7 +112,8 @@ concurrent draws produce exactly one result.
 **Goal:** keep a drawn group valid as people come and go (§5.4, §5.5, §6.4).
 - Leave and remove in drawn groups, with repair.
 - Join requests: create, list, approve (`insert` / `redraw`, `excludedUserIds`), decline.
-- Reset turns pending requests into memberships.
+- Every return to `open` (reset, failed repair, account deletion) turns pending requests into
+  memberships while there's room; leftovers are approved without a `mode`.
 - Row locking, so concurrent changes can't interleave.
 
 **Done when:** tests cover each repair path, both approval modes, the failure cases leaving
@@ -123,10 +127,12 @@ everything unchanged, and the 3-member minimum.
 - APNs and FCM senders, plus email for the draw result, each behind an interface with a
   log-only implementation for local work.
 - Trigger every event in §9 from S5–S7. Notification text never names a giftee.
-- Wishlist-update coalescing (15-minute batch, then at most one per hour per Santa).
+- Wishlist-update coalescing (15-minute batch, then at most one per hour per Santa→giftee pair).
+- Jobs resolve recipients when they run, not when queued (§9), and drop themselves if nobody qualifies.
 
 **Done when:** tests confirm that each event queues the right notification to the right people,
-and that invalid tokens get deleted.
+that a queued notification follows a Santa change or is dropped after a reset, and that invalid
+tokens get deleted.
 
 ## S9: Account deletion
 **Goal:** the remaining lifecycle rule (§3.3).

@@ -26,7 +26,8 @@ buying for, but nobody knows who is buying for them until the gifts are exchange
 7. **Exchange gifts** on the exchange date.
 
 ## The rules
-- A group needs **at least 3** and **at most 30** players.
+- A group needs **at least 3** and **at most 30** players. People waiting to join count
+  toward the 30.
 - You give **one** gift and receive **one** gift. You never draw yourself, and never
   someone you have a "don't pair" rule with.
 - The app prefers one big circle (A gives to B, B to C, … back to A), so the group doesn't
@@ -69,6 +70,7 @@ buying for, but nobody knows who is buying for them until the gifts are exchange
 - Edit the group's details, and change the invite code.
 - Set "don't pair" rules (before the draw).
 - Start the draw, or reset it, which clears all pairs so the draw can be run again.
+  Anyone waiting to join is let in automatically when the draw is reset.
 - Remove players, and approve or decline late joiners.
 - Send wishlist reminders.
 - Delete the group. This is **permanent**.
