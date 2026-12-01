@@ -10,6 +10,18 @@ Every segment ends with:
 - `api/openapi.yaml` and `docs/spec.md` updated if anything changed.
 - A review, then a commit only once you've approved it.
 
+**Testing rules** (apply to every segment):
+- Tests pin down rules: each one fails if the behaviour it describes changes. Prefer
+  properties checked over many inputs (with a seeded generator, so failures reproduce) and
+  independent ground truth (such as brute force on small inputs) over hand-picked examples.
+- No pseudo-tests that only restate a value just set (`x = 5` then `#expect(x == 5)`),
+  unless the value is itself a rule (for example a wire code from the spec).
+- Every line of logic is covered. Code that no test can reach is removed or made a
+  stated precondition.
+- Finalized tests (committed at the end of a segment) are never changed, weakened or
+  deleted without discussing it first. Tests still being written in the current segment
+  can be adjusted freely until the segment is finalized.
+
 ## Order and dependencies
 
 ```

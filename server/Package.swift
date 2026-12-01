@@ -51,6 +51,12 @@ let package = Package(
                 .plugin(name: "OpenAPIGenerator", package: "swift-openapi-generator")
             ]
         ),
+        // The draw: feasibility check, single-cycle draw, insert and repair (spec §6).
+        // Pure Swift with no dependencies, so it is tested on its own.
+        .target(
+            name: "DrawEngine",
+            swiftSettings: swiftSettings
+        ),
         // The application: configuration, routing, errors, database, migrations.
         .target(
             name: "SantaApp",
@@ -90,6 +96,11 @@ let package = Package(
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "NIOCore", package: "swift-nio"),
             ],
+            swiftSettings: swiftSettings
+        ),
+        .testTarget(
+            name: "DrawEngineTests",
+            dependencies: ["DrawEngine"],
             swiftSettings: swiftSettings
         ),
     ]

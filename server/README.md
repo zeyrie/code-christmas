@@ -19,8 +19,10 @@ swift test                   # needs the database running
 | Target | Contents |
 |---|---|
 | `SantaAPI` | Types and server stubs generated from `api/openapi.yaml` (symlinked in). |
+| `DrawEngine` | The draw (spec §6): check, single-cycle draw, insert, repair. Pure Swift, no dependencies. |
 | `SantaApp` | `buildApplication`, configuration, error handling, database, migrations, `APIHandler`. |
 | `SantaServer` | The `santa-server` executable. |
+| `DrawEngineTests` | Property tests over seeded random groups, checked against brute force on small groups. No database needed. |
 | `SantaAppTests` | Swift Testing. Each test gets its own fresh database, dropped afterwards. |
 
 Endpoints that aren't built yet are in `SantaApp/API/APIHandler+NotImplemented.swift` and
@@ -59,6 +61,10 @@ by name:
 
 The exceptions are SQL text, test names and test fixtures (such as a malformed JSON body,
 or the environment variable names that `ConfigTests` pins on purpose).
+
+**Tests.** See the testing rules in [`docs/plan.md`](../docs/plan.md). In short: tests
+pin down rules rather than restating values, cover every line of logic, and are never
+changed without discussing it first.
 
 ## Configuration
 

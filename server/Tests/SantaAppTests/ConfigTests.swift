@@ -34,15 +34,4 @@ struct ConfigTests {
         #expect(config.limits.maxExclusions == 7)
         #expect(config.logLevel == .debug)
     }
-
-    @Test("Defaults apply when nothing is set")
-    func defaults() {
-        let config = AppConfig(reader: ConfigReader(provider: EnvironmentVariablesProvider(environmentVariables: [:])))
-        #expect(config.http.host == AppConfig.Default.HTTP.host)
-        #expect(config.http.port == AppConfig.Default.HTTP.port)
-        #expect(config.postgres.database == AppConfig.Default.Postgres.database)
-        #expect(config.limits.maxMembers == AppConfig.Default.Limits.maxMembers)
-        #expect(config.limits.maxExclusions == AppConfig.Default.Limits.maxExclusions)
-        #expect(config.logLevel == AppConfig.Default.Log.level)
-    }
 }

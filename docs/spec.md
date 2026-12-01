@@ -411,8 +411,9 @@ All of these are accepted as part of the game.
 1. **Draw check** (§6.7). If it isn't drawable, fail with `422 draw_infeasible` and the
    check's problems.
 2. **Single cycle (preferred)**: randomized backtracking search for a Hamiltonian
-   cycle over the allowed edges. Candidate order is shuffled, and the search stops
-   after a fixed step budget (1,000,000 steps). With n ≤ 30 this almost always
+   cycle over the allowed edges. Candidate order is shuffled, branches that leave some
+   member unable to join the loop are cut off early, and the search stops after a fixed
+   step budget (1,000,000 steps). With n ≤ 30 this almost always
    finishes quickly.
 3. **Fallback (any valid derangement)**: model it as bipartite perfect matching
    (givers × receivers, allowed edges) with shuffled adjacency, and solve with
