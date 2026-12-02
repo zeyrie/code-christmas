@@ -23,20 +23,28 @@ struct AppServices: Sendable {
     let accounts: Accounts
     let emailChallengeStore: EmailChallengeStore
     let emailSignIn: EmailSignIn
+    let appleTokenStore: AppleTokenStore
+    let providerSignIn: ProviderSignIn
 
-    /// - Parameter emailSender: Overrides the sender `config.email.sender` names; tests pass
-    ///   one that captures emails.
-    /// - Throws: `ConfigurationError` if a key is missing or invalid, or the email sender is unknown.
+    /// - Parameters:
+    ///   - emailSender: Overrides the sender `config.email.sender` names; tests pass one that
+    ///     captures emails.
+    ///   - providerClients: Overrides the clients that call Apple and Google; tests pass fakes.
+    /// - Throws: `ConfigurationError` if a key is missing or invalid, the email sender is
+    ///   unknown, or Apple is partly configured.
     init(
         config: AppConfig,
         postgres: PostgresClient,
         timeSource: any TimeSource,
         logs: Logs,
-        emailSender: (any EmailSender)? = nil
+        emailSender: (any EmailSender)? = nil,
+        providerClients: ProviderClients? = nil
     ) async throws {
         let key = try SigningKey(configured: config.auth.signingKey)
         let codeKey = try EmailCodeKey(configured: config.auth.emailCodeKey)
         let configuredSender = try Self.emailSender(named: config.email.sender, logger: logs.logger(.email))
+        let google = GoogleSettings(config.google)
+        let apple = try AppleSettings(config.apple)
         let tokens = await AccessTokens(
             key: key,
             issuer: config.auth.issuer,
@@ -82,6 +90,27 @@ struct AppServices: Sendable {
             publicBaseURL: config.http.publicBaseURL,
             timeSource: timeSource,
             logger: logs.logger(.email)
+        )
+
+        let accountsLogger = logs.logger(.accounts)
+        let keysFetcher = providerClients?.keys ?? HTTPKeysFetcher()
+        let appleTokenStore = AppleTokenStore(logger: database)
+        self.appleTokenStore = appleTokenStore
+        self.providerSignIn = ProviderSignIn(
+            google: google,
+            apple: apple,
+            googleKeys: ProviderKeys(
+                url: ProviderRules.googleKeysURL, fetcher: keysFetcher, timeSource: timeSource, logger: accountsLogger
+            ),
+            appleKeys: ProviderKeys(
+                url: ProviderRules.appleKeysURL, fetcher: keysFetcher, timeSource: timeSource, logger: accountsLogger
+            ),
+            appleTokens: providerClients?.appleTokens ?? apple.map { AppleTokenClient(settings: $0, timeSource: timeSource) },
+            appleTokenStore: appleTokenStore,
+            postgres: postgres,
+            accounts: accounts,
+            timeSource: timeSource,
+            logger: accountsLogger
         )
     }
 

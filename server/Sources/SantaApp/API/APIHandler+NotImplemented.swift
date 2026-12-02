@@ -10,14 +10,6 @@ import SantaAPI
 // Endpoints not built yet. Each returns `501 not_implemented` (plan S0).
 // Move a function into its own file when its segment implements it.
 extension APIHandler {
-    func signInWithApple(_ input: Operations.SignInWithApple.Input) async throws -> Operations.SignInWithApple.Output {
-        throw APIError.notImplemented
-    }
-
-    func signInWithGoogle(_ input: Operations.SignInWithGoogle.Input) async throws -> Operations.SignInWithGoogle.Output {
-        throw APIError.notImplemented
-    }
-
     func deleteMe(_ input: Operations.DeleteMe.Input) async throws -> Operations.DeleteMe.Output {
         throw APIError.notImplemented
     }

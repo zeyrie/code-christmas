@@ -63,4 +63,6 @@ enum LogKey {
     static let scope = "scope"
     static let retryAfter = "retry_after_s"
     static let configuration = "configuration"
+    static let url = "url"
+    static let providers = "providers"
 }

@@ -72,6 +72,15 @@ enum LogMessage {
     static let magicLinkRejected: Logger.Message = "Magic link rejected"
     static let magicLinkBurned: Logger.Message = "Magic link challenge burned after too many wrong codes"
     static let emailLogged: Logger.Message = "Email written to the log instead of sent"
+    // providers
+    static let providersNotConfigured: Logger.Message = "Sign-in providers not configured; their endpoints answer 501"
+    static let providerNotConfigured: Logger.Message = "Sign-in refused: provider not configured"
+    static let providerTokenRejected: Logger.Message = "Provider ID token rejected"
+    static let providerKeysFetched: Logger.Message = "Provider keys fetched"
+    static let providerKeysUnavailable: Logger.Message = "Provider keys could not be fetched"
+    static let providerKeysStale: Logger.Message = "Provider keys could not be refreshed; using the cached ones"
+    static let appleTokenStored: Logger.Message = "Apple refresh token stored"
+    static let appleExchangeFailed: Logger.Message = "Apple authorization code exchange failed; signed in without a revocation token"
     // users
     static let profileUpdated: Logger.Message = "Profile updated"
     static let profileUpdateRejected: Logger.Message = "Profile update rejected"
@@ -80,6 +89,8 @@ enum LogMessage {
 /// Human-readable `detail` text for problem responses.
 enum ErrorDetail {
     static let notImplemented = "This endpoint is not built yet."
+    static let appleNotConfigured = "Sign in with Apple isn't configured on this server."
+    static let googleNotConfigured = "Sign in with Google isn't configured on this server."
 }
 
 /// Messages for `validation_failed` field errors.

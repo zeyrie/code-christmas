@@ -29,6 +29,7 @@ enum Database {
     static let migrations: [any DatabaseMigration] = [
         CreateAccounts(),
         CreateEmailChallenges(),
+        CreateAppleTokens(),
     ]
 
     static func makeMigrations() async -> DatabaseMigrations {

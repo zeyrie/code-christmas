@@ -40,6 +40,9 @@ public enum ConfigurationError: Error, Equatable, CustomStringConvertible {
     case invalidSigningKey
     case missingEmailCodeKey
     case invalidEmailCodeKey
+    /// Some Apple settings are set and these aren't.
+    case incompleteAppleConfiguration(missing: [String])
+    case invalidApplePrivateKey
     /// The `EMAIL_SENDER` value that isn't a known sender.
     case unknownEmailSender(String)
     /// The entry of `LOG_COMPONENT_LEVELS` that isn't `component=level`.
@@ -55,6 +58,11 @@ public enum ConfigurationError: Error, Equatable, CustomStringConvertible {
             "AUTH_EMAIL_CODE_KEY is not set. Generate one with `openssl rand -base64 32`."
         case .invalidEmailCodeKey:
             "AUTH_EMAIL_CODE_KEY must be base64 of exactly 32 bytes. Generate one with `openssl rand -base64 32`."
+        case .incompleteAppleConfiguration(let missing):
+            "Sign in with Apple is partly configured: set " + missing.joined(separator: ", ")
+                + ", or none of the APPLE_ settings to leave it off."
+        case .invalidApplePrivateKey:
+            "APPLE_PRIVATE_KEY must be the .p8 key's PEM (a P-256 private key). Newlines may be written as \\n."
         case .unknownEmailSender(let value):
             "EMAIL_SENDER '\(value)' is not a known sender. Senders: "
                 + EmailSenderKind.allCases.map(\.rawValue).joined(separator: ", ") + "."

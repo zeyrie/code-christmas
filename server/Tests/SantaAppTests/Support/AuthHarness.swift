@@ -90,17 +90,27 @@ struct AuthHarness: Sendable {
 
 /// Runs `body` against a fresh database, with the app and its services sharing it. Logging
 /// is at `trace` for every component, captured in `AuthHarness.logs`.
-func withAuthHarness(_ body: @escaping @Sendable (AuthHarness) async throws -> Void) async throws {
+///
+/// - Parameters:
+///   - configure: Changes to the configuration, such as turning on sign-in providers.
+///   - providerClients: Fakes for Apple and Google.
+func withAuthHarness(
+    configure: @Sendable (inout AppConfig) -> Void = { _ in },
+    providerClients: ProviderClients? = nil,
+    _ body: @escaping @Sendable (AuthHarness) async throws -> Void
+) async throws {
     try await TestDatabase.withFreshDatabase { baseConfig in
         var traced = baseConfig
         traced.logLevel = .trace
         traced.logComponentLevels = nil
+        configure(&traced)
         let config = traced
         let clock = TestClock()
         let recorder = LogRecorder()
         let outbox = EmailOutbox()
         let app = try await buildApplication(
-            config: config, timeSource: clock, logHandlers: recorder.factory, emailSender: outbox
+            config: config, timeSource: clock, logHandlers: recorder.factory, emailSender: outbox,
+            providerClients: providerClients
         )
         try await app.test(.router) { client in
             try await TestDatabase.withClient(config.postgres) { postgres in
@@ -108,7 +118,8 @@ func withAuthHarness(_ body: @escaping @Sendable (AuthHarness) async throws -> V
                     defaultLevel: config.logLevel, componentLevels: nil, format: .text, factory: recorder.factory
                 )
                 let services = try await AppServices(
-                    config: config, postgres: postgres, timeSource: clock, logs: logs, emailSender: outbox
+                    config: config, postgres: postgres, timeSource: clock, logs: logs, emailSender: outbox,
+                    providerClients: providerClients
                 )
                 try await body(
                     AuthHarness(

@@ -10,6 +10,7 @@ Contract: [`api/openapi.yaml`](../api/openapi.yaml). Build order: [`docs/plan.md
 scripts/db.sh start          # Postgres 18 in Apple `container` on 127.0.0.1:5432
 export AUTH_SIGNING_KEY="$(openssl rand -base64 32)"     # required
 export AUTH_EMAIL_CODE_KEY="$(openssl rand -base64 32)"  # required
+# Apple and Google sign-in are off unless configured; their endpoints answer 501 meanwhile.
 swift run santa-server       # http://127.0.0.1:8080/v1/health → 204
 swift test                   # needs the database running
 scripts/linux-test.sh        # the same tests on Linux (Swift 6.4, Ubuntu 24.04) in Apple `container`
@@ -124,6 +125,8 @@ Read from environment variables. Defaults suit local development.
 | `AUTH_SIGNING_KEY` | none: **required**. Base64 of a 32-byte Ed25519 seed (`openssl rand -base64 32`). |
 | `AUTH_EMAIL_CODE_KEY` | none: **required**. Base64 of 32 bytes, the key for magic-link code HMACs. |
 | `AUTH_ISSUER` / `AUTH_AUDIENCE` | `secret-santa` / `secret-santa-api` |
+| `GOOGLE_CLIENT_IDS` | none (Google sign-in off). Accepted ID-token audiences: the iOS client ID and the server client ID Android uses, comma-separated. |
+| `APPLE_BUNDLE_IDS` / `APPLE_TEAM_ID` / `APPLE_KEY_ID` / `APPLE_PRIVATE_KEY` | none (Sign in with Apple off). All four or none: a partial set stops the server. The private key is the `.p8` PEM; newlines may be written as `\n`. |
 | `EMAIL_SENDER` | `log`: writes emails, link and code included, to the log. Local work only; the server warns at startup. |
 | `HTTP_PUBLIC_BASE_URL` | `http://127.0.0.1:8080`: the origin used in emailed links |
 | `HTTP_TRUSTED_PROXIES` | `127.0.0.1,::1`: proxies whose `X-Forwarded-For` is believed |

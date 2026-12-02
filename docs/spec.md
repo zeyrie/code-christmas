@@ -91,7 +91,9 @@ Session       id, userId, refreshTokenHash, createdAt, lastUsedAt, expiresAt,
 RetiredRefreshToken tokenHash, sessionId, retiredAt   -- earlier tokens, for reuse detection
 EmailChallenge id, emailNormalized, tokenHash, codeHMAC, attempts, clientAddress?,
               createdAt, expiresAt, consumedAt?
-AppleToken    userId, refreshToken          -- only used to revoke on deletion
+AppleToken    userId, refreshToken, updatedAt   -- the newest one; only used to revoke on deletion
+PendingAppleRevocation id, refreshToken, attempts, nextAttemptAt, createdAt
+                                            -- revocations still to do after an account is gone
 ```
 
 ### 3.2 Onboarding
@@ -103,14 +105,28 @@ AppleToken    userId, refreshToken          -- only used to revoke on deletion
   Group endpoints return `403 onboarding_required` until onboarding is done.
 
 ### 3.3 Account deletion (App Store 5.1.1(v))
-`DELETE /me`:
-1. For every group the user is in, apply the **leave** rules (§5.5). If the user is the
+`DELETE /me { appleAuthorizationCode? }`. Deleting our data always succeeds; revoking the
+Apple link (required by Apple for Sign in with Apple) is guaranteed to happen, at once or by
+retry, and never holds up the deletion.
+
+1. **Apple token, for users with an Apple identity.** The iOS app asks the user to confirm
+   with Sign in with Apple before deleting, and sends the fresh `appleAuthorizationCode`.
+   The server exchanges it for a refresh token (§4.2). Without a code, or if the exchange
+   fails, it uses the stored `AppleToken`. If it has neither, it returns
+   `409 apple_reauthorization_required` and **deletes nothing**: the app asks the user to
+   confirm with Apple and tries again. (This is the only way deletion can be refused.)
+2. For every group the user is in, apply the **leave** rules (§5.5). If the user is the
    organizer, ownership moves to the longest-standing remaining member. If no members
    remain, the group is deleted. Pending join requests are deleted.
-2. Delete the user's wishlists, devices, sessions, and identities.
-3. If the user has an Apple identity, revoke the Apple refresh token
-   (`POST https://appleid.apple.com/auth/revoke`).
+3. Delete the user's wishlists, devices, sessions, and identities.
 4. Hard-delete the `User` row.
+5. **Revoke at Apple** (`POST https://appleid.apple.com/auth/revoke`) with the token from
+   step 1, after the deletion has committed. If Apple can't be reached or errors, the token
+   moves to `PendingAppleRevocation` and a background job (§9) retries with exponential
+   backoff (1 minute, doubling, at most 6 hours apart) until Apple accepts it. If Apple
+   says the token is already invalid, there's nothing left to revoke and the row is
+   dropped. Each failed attempt is logged; a revocation still pending after 7 days is
+   logged at `error` so the operator can follow up.
 
 ### 3.4 Suspended users
 If `suspendedAt` is set (manually, by the operator), sign-in and refresh return
@@ -171,8 +187,14 @@ session manager (§2.2).
    `iss = https://appleid.apple.com`, `aud = <bundle id>`, `exp`, and
    `nonce = SHA256(raw nonce)`.
 4. The server exchanges `authorizationCode` at Apple's `/auth/token`, using a client
-   secret JWT signed with the `.p8` key, and stores the Apple refresh token for later
-   revocation.
+   secret JWT (ES256, signed with the `.p8` key) and stores the Apple refresh token for
+   revocation on account deletion (§3.3). Every successful exchange replaces the stored
+   token with the newest one.
+5. **If the exchange fails** (Apple unreachable, code expired), the user is still signed
+   in: step 3 already proved who they are, and the token is only needed for deletion,
+   which has its own way to get one (§3.3). The failure is logged at `error`.
+6. The display name comes from `givenName` and `familyName` (first sign-in only), joined
+   with a space.
 
 ### 4.3 Google (iOS + Android)
 1. The client obtains an ID token from the Google Sign-In SDK (iOS) or `google_sign_in` (Flutter).
@@ -180,6 +202,18 @@ session manager (§2.2).
 3. The server verifies it using Google's JWKS: `iss ∈ {accounts.google.com, https://accounts.google.com}`,
    `aud ∈` configured client IDs (the iOS client ID and the server/web client ID used by
    Android), and `exp`.
+
+### 4.3.1 Provider keys and configuration (Apple and Google)
+- ID tokens are verified against each provider's published keys (JWKS: Apple
+  `https://appleid.apple.com/auth/keys`, Google `https://www.googleapis.com/oauth2/v3/certs`).
+  Keys are cached for the response's `Cache-Control: max-age` (an hour if it has none). A
+  token naming an unknown key triggers a refetch, at most once a minute per provider.
+- Both providers are optional, so local work runs without real credentials (§12). A
+  provider is configured only when all its settings are present (Google:
+  `GOOGLE_CLIENT_IDS`; Apple: `APPLE_BUNDLE_IDS`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`,
+  `APPLE_PRIVATE_KEY`). An unconfigured provider's endpoint returns `501 not_implemented`
+  saying so, and the server warns at startup. A partly configured provider stops the
+  server.
 
 ### 4.4 Magic link + code (iOS + Android)
 1. `POST /auth/email/start { email }` always returns `202`, whether or not the
@@ -565,6 +599,7 @@ would keep its key on the same machine as the data, so it would add little.
 | Giftee updated their wishlist (drawn groups only) | Their Santa | push, coalesced (below) |
 | Redrawn / draw reset | All members | push |
 | Removed from group | Removed member | push |
+| Apple revocation retry (after account deletion, §3.3) | Apple, not a person | background job |
 | Group deleted | All members except the organizer | push |
 
 **Wishlist-update coalescing:** the first add, edit, or delete schedules one notification
@@ -625,11 +660,11 @@ requests never wait on APNs, FCM, or email.
 | `unauthenticated`, `token_expired` | 401 |
 | `forbidden`, `onboarding_required`, `account_suspended` | 403 |
 | `not_found` (also used for resources the caller can't see) | 404 |
-| `group_not_open`, `group_not_drawn`, `group_full`, `wishlist_full`, `secret_name_taken`, `setting_locked`, `already_member`, `organizer_cannot_leave`, `would_drop_below_minimum` | 409 |
+| `group_not_open`, `group_not_drawn`, `group_full`, `wishlist_full`, `secret_name_taken`, `setting_locked`, `already_member`, `organizer_cannot_leave`, `would_drop_below_minimum`, `apple_reauthorization_required` | 409 |
 | `draw_infeasible` (body includes `drawProblems`, §6.7), `insertion_infeasible` | 422 |
 | `rate_limited` | 429 (with `Retry-After`) |
 | `internal_error` (details are logged, never returned) | 500 |
-| `not_implemented` (only while the server is being built) | 501 |
+| `not_implemented` (an endpoint not built yet, or a sign-in provider not configured, §4.3.1) | 501 |
 
 ### 10.1 Endpoint map
 

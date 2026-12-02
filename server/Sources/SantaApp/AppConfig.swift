@@ -48,6 +48,23 @@ public struct AppConfig: Sendable {
         public var emailCodeKey: String?
     }
 
+    /// Sign in with Google (spec §4.3). Optional: configured only when `clientIDs` is set.
+    public struct Google: Sendable {
+        /// Accepted `aud` values: the iOS client ID and the server client ID Android uses.
+        public var clientIDs: [String]
+    }
+
+    /// Sign in with Apple (spec §4.2). Optional: configured only when every field is set.
+    public struct Apple: Sendable {
+        /// Accepted `aud` values, and the `client_id` for code exchange.
+        public var bundleIDs: [String]
+        public var teamID: String?
+        /// ID of the Sign in with Apple key the `.p8` file belongs to.
+        public var keyID: String?
+        /// The `.p8` key's PEM. Newlines may be written as `\n`.
+        public var privateKey: String?
+    }
+
     /// Sending email (spec §11).
     public struct Email: Sendable {
         /// Which sender delivers email (`EMAIL_SENDER`). `log` writes each email, link and code
@@ -101,6 +118,19 @@ public struct AppConfig: Sendable {
         enum Email {
             static let scope: ConfigKey = "email"
             static let sender: ConfigKey = "sender"
+        }
+
+        enum Google {
+            static let scope: ConfigKey = "google"
+            static let clientIDs: ConfigKey = "clientIds"
+        }
+
+        enum Apple {
+            static let scope: ConfigKey = "apple"
+            static let bundleIDs: ConfigKey = "bundleIds"
+            static let teamID: ConfigKey = "teamId"
+            static let keyID: ConfigKey = "keyId"
+            static let privateKey: ConfigKey = "privateKey"
         }
 
         enum Terms {
@@ -169,6 +199,8 @@ public struct AppConfig: Sendable {
     public var postgres: Postgres
     public var auth: Auth
     public var email: Email
+    public var google: Google
+    public var apple: Apple
     public var terms: Terms
     public var limits: Limits
     /// The level for every log component without its own (`LOG_LEVEL`). An unknown value
@@ -213,6 +245,17 @@ public struct AppConfig: Sendable {
 
         let email = reader.scoped(to: Key.Email.scope)
         self.email = Email(sender: email.string(forKey: Key.Email.sender, default: Default.Email.sender))
+
+        let google = reader.scoped(to: Key.Google.scope)
+        self.google = Google(clientIDs: google.stringArray(forKey: Key.Google.clientIDs, default: []))
+
+        let apple = reader.scoped(to: Key.Apple.scope)
+        self.apple = Apple(
+            bundleIDs: apple.stringArray(forKey: Key.Apple.bundleIDs, default: []),
+            teamID: apple.string(forKey: Key.Apple.teamID),
+            keyID: apple.string(forKey: Key.Apple.keyID),
+            privateKey: apple.string(forKey: Key.Apple.privateKey, isSecret: true)
+        )
 
         let terms = reader.scoped(to: Key.Terms.scope)
         self.terms = Terms(

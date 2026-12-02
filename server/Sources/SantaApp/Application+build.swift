@@ -22,13 +22,15 @@ import SantaAPI
 ///   - logHandlers: Where log lines go. Defaults to standard output in the configured format;
 ///     tests pass one that captures them.
 ///   - emailSender: Overrides the sender `EMAIL_SENDER` names; tests pass one that captures emails.
+///   - providerClients: Overrides the clients that call Apple and Google; tests pass fakes.
 /// - Throws: `ConfigurationError` if required configuration is missing or invalid, so the
 ///   server refuses to start.
 public func buildApplication(
     config: AppConfig,
     timeSource: any TimeSource = SystemTimeSource(),
     logHandlers: Logs.HandlerFactory? = nil,
-    emailSender: (any EmailSender)? = nil
+    emailSender: (any EmailSender)? = nil,
+    providerClients: ProviderClients? = nil
 ) async throws -> some ApplicationProtocol {
     let logs = try Logs(
         defaultLevel: config.logLevel,
@@ -42,7 +44,8 @@ public func buildApplication(
     let postgres = Database.makeClient(config: config.postgres, logger: databaseLogger)
     let migrations = await Database.makeMigrations()
     let services = try await AppServices(
-        config: config, postgres: postgres, timeSource: timeSource, logs: logs, emailSender: emailSender
+        config: config, postgres: postgres, timeSource: timeSource, logs: logs, emailSender: emailSender,
+        providerClients: providerClients
     )
 
     let httpLogger = logs.logger(.http)
@@ -80,6 +83,15 @@ public func buildApplication(
     if emailSender == nil, EmailSenderKind(rawValue: config.email.sender) == .log {
         serverLogger.warning(LogMessage.emailLogMode)
     }
+    let unconfigured = [
+        services.providerSignIn.apple == nil ? Components.Schemas.AuthProvider.apple.rawValue : nil,
+        services.providerSignIn.google == nil ? Components.Schemas.AuthProvider.google.rawValue : nil,
+    ].compactMap { $0 }
+    if !unconfigured.isEmpty {
+        serverLogger.warning(LogMessage.providersNotConfigured, metadata: [
+            LogKey.providers: .array(unconfigured.map { .string($0) }),
+        ])
+    }
     return app
 }
 
@@ -93,6 +105,9 @@ extension AppConfig {
             "auth_issuer": .string(auth.issuer),
             "auth_audience": .string(auth.audience),
             "email_sender": .string(email.sender),
+            "google_client_ids": .array(google.clientIDs.map { .string($0) }),
+            "apple_bundle_ids": .array(apple.bundleIDs.map { .string($0) }),
+            "apple_team_id": .string(apple.teamID ?? ""),
             "public_base_url": .string(http.publicBaseURL),
             "trusted_proxies": .array(http.trustedProxies.sorted().map { .string($0) }),
             "terms_version": "\(terms.currentVersion)",

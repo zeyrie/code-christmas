@@ -57,6 +57,10 @@ paths:
       tags: [Auth]
       operationId: signInWithApple
       summary: Sign in with Apple (iOS)
+      description: |
+        Returns `not_implemented` (501) if Sign in with Apple isn't configured on this server
+        (spec §4.3.1). If exchanging the authorization code fails, the user is still signed in
+        (spec §4.2).
       security: []
       requestBody:
         required: true
@@ -73,12 +77,14 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
 
   /auth/google:
     post:
       tags: [Auth]
       operationId: signInWithGoogle
       summary: Sign in with Google (iOS, Android)
+      description: Returns `not_implemented` (501) if Google sign-in isn't configured on this server (spec §4.3.1).
       security: []
       requestBody:
         required: true
@@ -95,6 +101,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
 
   /auth/email/start:
     post:
@@ -209,11 +216,25 @@ paths:
       tags: [Me]
       operationId: deleteMe
       summary: Permanently delete the account
-      description: Applies leave rules to every group, revokes Apple tokens, deletes all data.
+      description: |
+        Applies leave rules to every group and deletes all the user's data, then revokes the
+        Apple link for Apple users (spec §3.3). Revocation never holds up the deletion: if Apple
+        can't be reached, it's retried in the background.
+
+        Apple users: the app asks the user to confirm with Sign in with Apple first and sends the
+        fresh `appleAuthorizationCode`. Without it, the server falls back to the token stored at
+        sign-in; if it has neither, it answers `apple_reauthorization_required` (409) and deletes
+        nothing.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeleteMeRequest" }
       responses:
         "204":
           description: Account deleted.
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
 
   # ---------------------------------------------------------------- Devices
   /devices:
@@ -769,13 +790,19 @@ components:
     Conflict:
       description: |
         State conflict (`group_not_open`, `group_not_drawn`, `group_full`, `wishlist_full`, `secret_name_taken`, `setting_locked`,
-        `already_member`, `organizer_cannot_leave`, `would_drop_below_minimum`).
+        `already_member`, `organizer_cannot_leave`, `would_drop_below_minimum`,
+        `apple_reauthorization_required`).
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     Unprocessable:
       description: |
         Semantically impossible (`draw_infeasible` with `drawProblems`, `insertion_infeasible`).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    NotImplemented:
+      description: "Not available on this server (`not_implemented`), such as a sign-in provider that isn't configured."
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -886,6 +913,15 @@ components:
         providers:
           type: array
           items: { $ref: "#/components/schemas/AuthProvider" }
+    DeleteMeRequest:
+      type: object
+      properties:
+        appleAuthorizationCode:
+          type: string
+          description: |
+            A fresh authorization code from Sign in with Apple, obtained when the user confirms
+            the deletion. Used to revoke the Apple link (spec §3.3). Ignored for users without
+            an Apple identity.
     UpdateMeRequest:
       type: object
       properties:

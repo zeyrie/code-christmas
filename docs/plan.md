@@ -93,7 +93,7 @@ and that an access token stops working immediately after logout, suspension, or 
 limits and expiry are tested.
 
 ## S4: Apple & Google sign-in
-**Goal:** the other two providers (§4.2, §4.3).
+**Goal:** the other two providers (§4.2, §4.3, §4.3.1).
 - JWKS fetching and caching; ID-token verification (issuer, audience, expiry, nonce for Apple).
 - Apple authorization-code exchange, storing the Apple refresh token.
 - `POST /auth/apple`, `POST /auth/google`.
@@ -146,18 +146,27 @@ everything unchanged, and the 3-member minimum.
   log-only implementation for local work.
 - Trigger every event in §9 from S5–S7. Notification text never names a giftee.
 - Wishlist-update coalescing (15-minute batch, then at most one per hour per Santa→giftee pair).
+- Apple revocation retries (§3.3): a job that works through `PendingAppleRevocation` with
+  exponential backoff, drops rows Apple reports as already invalid, and logs at `error` after 7 days.
 - Jobs resolve recipients when they run, not when queued (§9), and drop themselves if nobody qualifies.
 
 **Done when:** tests confirm that each event queues the right notification to the right people,
-that a queued notification follows a Santa change or is dropped after a reset, and that invalid
-tokens get deleted.
+that a queued notification follows a Santa change or is dropped after a reset, that invalid
+tokens get deleted, and that a failed Apple revocation is retried with backoff until it succeeds.
 
 ## S9: Account deletion
 **Goal:** the remaining lifecycle rule (§3.3).
-- `DELETE /me`: leave rules in every group, ownership transfer, Apple token revocation, data removal.
+- `DELETE /me { appleAuthorizationCode? }`: leave rules in every group, ownership transfer,
+  data removal, then Apple revocation (§3.3).
+- Apple users: exchange the fresh code, else use the stored token, else
+  `409 apple_reauthorization_required` with nothing deleted.
+- Revocation after the deletion commits; on failure, hand off to the S8 retry job. Deletion
+  never waits on Apple.
 
 **Done when:** tests cover deleting an organizer, deleting a member of a drawn group, and
-deleting the last member of a group.
+deleting the last member of a group; and, for Apple users, revocation with a fresh code, with
+only a stored token, the 409 when there's neither (with nothing deleted), and an Apple outage
+(data deleted, revocation queued).
 
 ## S10: Test deployment
 **Goal:** the server running on a test machine, reachable by the apps.
