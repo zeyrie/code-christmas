@@ -53,3 +53,9 @@ enum LogMessage {
 enum ErrorDetail {
     static let notImplemented = "This endpoint is not built yet."
 }
+
+/// Messages for `validation_failed` field errors.
+enum FieldErrorMessage {
+    static let displayNameLength = "Must be 1 to 100 characters after trimming."
+    static let termsVersion = "Must be the current terms version."
+}

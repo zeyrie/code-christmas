@@ -7,6 +7,8 @@ tested, and reviewed, before the next one starts. Section numbers (§) refer to
 Every segment ends with:
 - `swift build` clean, with no warnings under Swift 6 strict concurrency.
 - `swift test` green (Swift Testing), including new tests for that segment.
+- The same build and tests green on Linux (`server/scripts/linux-test.sh`: Swift 6.4 on
+  Ubuntu 24.04, the production platform), so nothing Apple-only slips in.
 - `api/openapi.yaml` and `docs/spec.md` updated if anything changed.
 - A review, then a commit only once you've approved it.
 
@@ -65,7 +67,8 @@ reported with the right members; and that insert and repair change only the expe
 ## S2: Accounts & sessions
 **Goal:** users exist and can hold sessions (§3, §4.1).
 - Tables: users, auth identities, sessions.
-- Access JWT issue and verify; refresh-token rotation with reuse detection; logout.
+- Access JWT (Ed25519, RFC 9068 profile) issue and verify; refresh-token rotation (30 days,
+  sliding) with reuse detection; logout.
 - Auth middleware: verify the JWT, then load the session and user on every request (§4.1),
   covering revoked sessions, deleted users, suspension, and the onboarding gate.
 - `GET /me`, `PATCH /me`.
@@ -77,7 +80,8 @@ and that an access token stops working immediately after logout, suspension, or 
 
 ## S3: Magic link sign-in
 **Goal:** the first real way to sign in (§4.4).
-- Email challenges (hashed token and code, 15-minute expiry, single use, 5 wrong-code limit).
+- Email challenges (SHA-256 link token, HMAC-SHA256 code, 15-minute expiry, single use,
+  5 wrong-code limit, only the newest challenge live).
 - `POST /auth/email/start`, `POST /auth/email/verify`.
 - Email sender interface, with a **log-only implementation** for local work.
 - `/auth/email` landing page (a `GET` never consumes the token).
@@ -156,7 +160,8 @@ deleting the last member of a group.
 ## S10: Test deployment
 **Goal:** the server running on a test machine, reachable by the apps.
 - Decide the deferred items (spec §12): name, domain, support email, email provider, Catalyst vs VPS.
-- Caddy, systemd unit, Postgres, encrypted off-site backups (§8).
+- Caddy (TLS 1.3 only, HTTP/2 and HTTP/3), systemd unit, Postgres (18, or 19 if ready),
+  encrypted off-site backups (§8).
 - `apple-app-site-association` and `assetlinks.json`; real Apple, Google, APNs, FCM, and email credentials.
 
 **Done when:** a phone can sign in, and complete a draw against the test server.

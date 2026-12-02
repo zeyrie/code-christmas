@@ -26,7 +26,9 @@ enum Database {
     }
 
     /// All migrations, in order. Append new ones; never reorder or edit applied ones.
-    static let migrations: [any DatabaseMigration] = []
+    static let migrations: [any DatabaseMigration] = [
+        CreateAccounts()
+    ]
 
     static func makeMigrations() async -> DatabaseMigrations {
         let registry = DatabaseMigrations(migrationTableName: DatabaseConstants.migrationTableName)

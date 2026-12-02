@@ -81,13 +81,14 @@ participant sees only their own giftee and that person's wishlist.
 
 ### 3.1 Data
 ```
-User          id, displayName?, email?, acceptedTermsVersion?, createdAt,
+User          id, displayName?, email? (verified only, unique), acceptedTermsVersion?, createdAt,
               suspendedAt?
 AuthIdentity  id, userId, provider(apple|google|email), subject, email?,
               emailVerified, createdAt
               UNIQUE(provider, subject)
-Session       id, userId, familyId, refreshTokenHash, deviceName?, createdAt,
-              lastUsedAt, expiresAt, revokedAt?
+Session       id, userId, refreshTokenHash, createdAt, lastUsedAt, expiresAt,
+              revokedAt?              -- one sign-in on one device; id is the token's `sid`
+RetiredRefreshToken tokenHash, sessionId, retiredAt   -- earlier tokens, for reuse detection
 EmailChallenge id, emailNormalized, tokenHash, codeHash, attempts, createdAt,
               expiresAt, consumedAt?
 AppleToken    userId, refreshToken          -- only used to revoke on deletion
@@ -126,12 +127,22 @@ All three providers end the same way: the server issues **its own** token pair.
 ### 4.1 Server tokens
 | Token | Format | Lifetime | Storage on client |
 |---|---|---|---|
-| Access | JWT (HS256), claims `sub`, `sid`, `exp` | 15 min | memory |
-| Refresh | opaque 256-bit random, base64url | 60 days, sliding | Keychain / `flutter_secure_storage` |
+| Access | JWT signed with Ed25519 (`EdDSA`), RFC 9068 profile (below) | 15 min | memory |
+| Refresh | opaque 256-bit random, base64url | 30 days, sliding, no absolute cap | Keychain / `flutter_secure_storage` |
 
+- **Access token format** (JWT access-token profile, RFC 9068): header `typ: at+jwt`,
+  `alg: EdDSA`, and `kid` naming the signing key, so keys can be rotated. Claims `iss`
+  (the server), `aud` (the API), `sub` (user ID), `sid` (session ID), `iat`, `exp`, and a
+  unique `jti`. A token with any other `typ`, `alg`, `iss` or `aud` is rejected.
+- **Sliding expiry:** each refresh pushes the refresh token's expiry 30 days out, so
+  anyone who opens the app at least once a month stays signed in. After 30 days without
+  use, the user signs in again.
 - Each refresh **rotates** the token: the old one becomes invalid immediately.
 - **Reuse detection**: if a refresh token that was already rotated is used again, the
-  whole session family is revoked, and the user must sign in again.
+  whole session is revoked (every token it ever had), and the user must sign in again on
+  that device. A session keeps one ID for its whole life, so push tokens (§9) stay linked
+  to it across refreshes. Two simultaneous refreshes with the same token count as reuse:
+  one succeeds, then the session is revoked.
 - Only `SHA-256(refreshToken)` is stored.
 - Access tokens are **checked against the database on every request**. After the
   signature and expiry are verified, one primary-key lookup loads the session (`sid`) and
@@ -174,7 +185,10 @@ session manager (§2.2).
 1. `POST /auth/email/start { email }` always returns `202`, whether or not the
    address has an account.
 2. The server creates an `EmailChallenge` with a 256-bit link token and a 6-digit code.
-   Only hashes are stored. It expires after **15 minutes** and can be used once.
+   Neither is stored in the clear: the link token as `SHA-256(token)`, and the code as
+   `HMAC-SHA256(key, code)` with a server-held key, because a plain hash of a 6-digit
+   code could be reversed by trying all 10⁶ codes. It expires after **15 minutes** and can
+   be used once.
    **Only the newest challenge per email is live:** starting a new one consumes any
    earlier unused challenge for that address, so only the latest email's link and code
    work. Redeeming an old one returns `401 unauthenticated`, and the app says "This link
@@ -511,14 +525,14 @@ would keep its key on the same machine as the data, so it would add little.
 
 | Control | Detail |
 |---|---|
-| Transport | HTTPS only (Caddy, automatic certificates). HSTS. |
+| Transport | HTTPS only, **TLS 1.3 only**, with HTTP/2 and HTTP/3 to clients (Caddy, automatic certificates). HSTS. Caddy talks to the server over localhost. |
 | Database | Postgres reachable only on localhost or a private network. Disk encryption where the VPS offers it. |
 | Backups | Daily `pg_dump`, encrypted with `age` before leaving the host, stored off-site, with tested restores. |
 | Access control | Every query is scoped to the caller's memberships. Assignment reads are limited to `giverId = caller`. Wishlist reads are limited to the owner and the owner's Santa. |
 | Pair secrecy | No endpoint returns another member's assignment or Santa. The organizer has no special view. |
 | Logging | Never log assignment pairs, tokens, or codes. Log request IDs and user IDs only. |
 | Push | Never names a giftee. |
-| Secrets | Read from environment / systemd credentials: JWT secret, Apple `.p8`, APNs key, FCM service account, email API key. |
+| Secrets | Read from environment / systemd credentials: access-token signing key (Ed25519), email-code HMAC key, Apple `.p8`, APNs key, FCM service account, email API key. |
 | Rate limiting | Auth and join limits as specified. Generic 600 requests / 10 min / user elsewhere. |
 | Tests | Access-control tests proving that no member, organizer included, can read another member's assignment, Santa, or wishlist (other than their own giftee's); and that no response links a secret name to a real name or user ID (§5.6). |
 
@@ -580,7 +594,7 @@ requests never wait on APNs, FCM, or email.
 ## 10. API conventions
 
 - Base path `/v1`. JSON only. The contract is in `api/openapi.yaml`.
-- IDs: UUIDv7 strings. Timestamps: RFC 3339 UTC. Dates: `YYYY-MM-DD`.
+- IDs: UUIDv7 strings (RFC 9562), generated by Postgres with `uuidv7()`. Timestamps: RFC 3339 UTC. Dates: `YYYY-MM-DD`.
 - Auth: `Authorization: Bearer <access token>` on everything except `/health` and the
   sign-in endpoints under `/auth/*`. `/auth/logout` is the exception under `/auth/*`: it
   requires a valid access token (§4.1.1).
@@ -653,7 +667,8 @@ Web routes served by the server, outside the API: `/.well-known/apple-app-site-a
 ## 11. Operations
 
 - **Host:** a Linux VPS running the Hummingbird binary under systemd, Caddy in front,
-  and Postgres 17 on the same host for v1.
+  and Postgres 18 on the same host for v1. (Postgres 19.0 was released in November 2026;
+  whether to move to it is decided at deployment, S10.)
 - **Zoho Catalyst:** still to be evaluated. It is only viable if it can run a Swift
   binary or container *and* provide Postgres (its native Data Store is not Postgres).
 - **Email:** a transactional email provider (Postmark recommended), with SPF, DKIM,

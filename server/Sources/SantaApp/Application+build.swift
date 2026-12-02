@@ -16,7 +16,14 @@ import SantaAPI
 /// Builds the server. Used by the executable and by tests.
 ///
 /// Before the server accepts requests, all pending database migrations are applied.
-public func buildApplication(config: AppConfig) async throws -> some ApplicationProtocol {
+///
+/// - Parameter timeSource: The clock every expiry decision uses. Tests pass one they control.
+/// - Throws: `ConfigurationError` if required configuration is missing or invalid, so the
+///   server refuses to start.
+public func buildApplication(
+    config: AppConfig,
+    timeSource: any TimeSource = SystemTimeSource()
+) async throws -> some ApplicationProtocol {
     var logger = Logger(label: ServerConstants.loggerLabel)
     logger.logLevel = config.logLevel
 
@@ -28,8 +35,15 @@ public func buildApplication(config: AppConfig) async throws -> some Application
     // Logs method, path and status with the request ID; never headers or bodies (spec §8).
     router.add(middleware: LogRequestsMiddleware(.info))
 
-    let handler = APIHandler(config: config, postgres: postgres)
-    try handler.registerHandlers(on: router, serverURL: APIContract.baseURL)
+    let services = try await AppServices(config: config, postgres: postgres, timeSource: timeSource, logger: logger)
+    let auth = AuthMiddleware(
+        tokens: services.tokens, sessions: services.sessions, currentTermsVersion: config.terms.currentVersion
+    )
+    try APIHandler(services: services).registerHandlers(
+        on: router,
+        serverURL: APIContract.baseURL,
+        middlewares: [auth]
+    )
 
     var app = Application(
         router: router,

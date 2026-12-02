@@ -10,6 +10,7 @@ import HTTPTypes
 import Hummingbird
 import HummingbirdTesting
 import NIOCore
+import OpenAPIRuntime
 import PostgresNIO
 import SantaAPI
 import Testing
@@ -57,10 +58,30 @@ struct SkeletonTests {
         }
     }
 
-    @Test("An endpoint that isn't built returns 501 problem+json")
-    func notImplemented() async throws {
-        try await withTestApp { client, _ in
-            try await client.execute(uri: Endpoint.me, method: .get) { response in
+    /// The stubs in `APIHandler+NotImplemented.swift` throw `APIError.notImplemented`. Which
+    /// endpoints are still stubs changes every segment, so this checks the mechanism: thrown
+    /// directly, or wrapped by the OpenAPI runtime as handler stubs are, it becomes a 501.
+    @Test(
+        "A stub's not_implemented becomes 501 problem+json, also when wrapped by the OpenAPI runtime",
+        arguments: [false, true]
+    )
+    func notImplemented(wrappedByOpenAPI: Bool) async throws {
+        let path = "/stub"
+        let router = Router()
+        router.add(middleware: ProblemMiddleware())
+        router.get(.init(path)) { request, _ -> Response in
+            guard wrappedByOpenAPI else { throw APIError.notImplemented }
+            throw ServerError(
+                operationID: "stub",
+                request: request.head,
+                requestBody: nil,
+                requestMetadata: .init(),
+                causeDescription: "stub",
+                underlyingError: APIError.notImplemented
+            )
+        }
+        try await Application(router: router).test(.router) { client in
+            try await client.execute(uri: path, method: .get) { response in
                 #expect(response.status == .notImplemented)
                 #expect(response.headers[.contentType] == APIContract.Problem.mediaType)
                 let problem = try decodeProblem(response.body)

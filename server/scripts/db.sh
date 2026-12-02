@@ -18,7 +18,7 @@
 set -eu
 
 NAME="santa-postgres"
-IMAGE="docker.io/library/postgres:17-alpine"
+IMAGE="docker.io/library/postgres:18-alpine"
 PORT="${POSTGRES_PORT:-5432}"
 USER="${POSTGRES_USER:-santa}"
 PASSWORD="${POSTGRES_PASSWORD:-santa}"

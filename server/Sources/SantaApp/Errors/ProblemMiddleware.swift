@@ -84,8 +84,9 @@ enum ProblemResponse {
         if let retryAfter = error.retryAfter {
             headers[.retryAfter] = String(retryAfter)
         }
-        // Encoding a struct of strings and integers can't fail.
-        let data = (try? Self.encoder.encode(error.problem)) ?? Data()
+        // JSONEncoder only fails on non-finite floating-point numbers, and a problem holds
+        // only strings and integers, so this can't throw.
+        let data = try! Self.encoder.encode(error.problem)
         return Response(
             status: error.code.status,
             headers: headers,

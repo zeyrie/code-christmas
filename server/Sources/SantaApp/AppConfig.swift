@@ -27,6 +27,24 @@ public struct AppConfig: Sendable {
         public var database: String
     }
 
+    /// Access-token settings (spec §4.1).
+    public struct Auth: Sendable {
+        /// `iss` of every access token.
+        public var issuer: String
+        /// `aud` of every access token.
+        public var audience: String
+        /// Base64 of the 32-byte Ed25519 private key seed that signs access tokens. Required:
+        /// `buildApplication` refuses to start without a valid one. Generate one with
+        /// `openssl rand -base64 32`.
+        public var signingKey: String?
+    }
+
+    /// Terms of service (spec §3.2).
+    public struct Terms: Sendable {
+        /// The version users must have accepted to finish onboarding.
+        public var currentVersion: Int
+    }
+
     /// Product limits that the spec leaves to configuration (spec §5.3).
     public struct Limits: Sendable {
         /// Maximum members per group, counting pending join requests.
@@ -51,6 +69,18 @@ public struct AppConfig: Sendable {
             static let user: ConfigKey = "user"
             static let password: ConfigKey = "password"
             static let database: ConfigKey = "database"
+        }
+
+        enum Auth {
+            static let scope: ConfigKey = "auth"
+            static let issuer: ConfigKey = "issuer"
+            static let audience: ConfigKey = "audience"
+            static let signingKey: ConfigKey = "signingKey"
+        }
+
+        enum Terms {
+            static let scope: ConfigKey = "terms"
+            static let currentVersion: ConfigKey = "currentVersion"
         }
 
         enum Limits {
@@ -81,6 +111,15 @@ public struct AppConfig: Sendable {
             static let database = "santa"
         }
 
+        enum Auth {
+            static let issuer = "secret-santa"
+            static let audience = "secret-santa-api"
+        }
+
+        enum Terms {
+            static let currentVersion = 1
+        }
+
         enum Limits {
             static let maxMembers = 30
             static let maxExclusions = 100
@@ -93,6 +132,8 @@ public struct AppConfig: Sendable {
 
     public var http: HTTP
     public var postgres: Postgres
+    public var auth: Auth
+    public var terms: Terms
     public var limits: Limits
     public var logLevel: Logger.Level
 
@@ -114,6 +155,18 @@ public struct AppConfig: Sendable {
                 default: Default.Postgres.password
             ),
             database: postgres.string(forKey: Key.Postgres.database, default: Default.Postgres.database)
+        )
+
+        let auth = reader.scoped(to: Key.Auth.scope)
+        self.auth = Auth(
+            issuer: auth.string(forKey: Key.Auth.issuer, default: Default.Auth.issuer),
+            audience: auth.string(forKey: Key.Auth.audience, default: Default.Auth.audience),
+            signingKey: auth.string(forKey: Key.Auth.signingKey, isSecret: true)
+        )
+
+        let terms = reader.scoped(to: Key.Terms.scope)
+        self.terms = Terms(
+            currentVersion: terms.int(forKey: Key.Terms.currentVersion, default: Default.Terms.currentVersion)
         )
 
         let limits = reader.scoped(to: Key.Limits.scope)

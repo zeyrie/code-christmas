@@ -27,7 +27,10 @@ enum TestDatabase {
     static let logger = Logger(label: "santa-tests")
 
     static func baseConfig() -> AppConfig {
-        AppConfig(reader: ConfigReader(provider: EnvironmentVariablesProvider()))
+        var config = AppConfig(reader: ConfigReader(provider: EnvironmentVariablesProvider()))
+        // The server refuses to start without a signing key; tests use one made per run.
+        config.auth.signingKey = TestKeys.signingKey
+        return config
     }
 
     /// Runs `body` with a config pointing at a freshly created database.

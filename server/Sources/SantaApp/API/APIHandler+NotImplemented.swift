@@ -26,22 +26,6 @@ extension APIHandler {
         throw APIError.notImplemented
     }
 
-    func refreshTokens(_ input: Operations.RefreshTokens.Input) async throws -> Operations.RefreshTokens.Output {
-        throw APIError.notImplemented
-    }
-
-    func logout(_ input: Operations.Logout.Input) async throws -> Operations.Logout.Output {
-        throw APIError.notImplemented
-    }
-
-    func getMe(_ input: Operations.GetMe.Input) async throws -> Operations.GetMe.Output {
-        throw APIError.notImplemented
-    }
-
-    func updateMe(_ input: Operations.UpdateMe.Input) async throws -> Operations.UpdateMe.Output {
-        throw APIError.notImplemented
-    }
-
     func deleteMe(_ input: Operations.DeleteMe.Input) async throws -> Operations.DeleteMe.Output {
         throw APIError.notImplemented
     }

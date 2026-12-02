@@ -1,0 +1,116 @@
+//
+//  Accounts.swift
+//  SecretSantaServer
+//
+//  Created by Abilash S on 01/12/26.
+//
+
+import Foundation
+import Logging
+import PostgresNIO
+import SantaAPI
+
+/// A sign-in that a provider has already vouched for: Apple or Google verified the ID
+/// token, or the user redeemed a magic link (spec §4.2–4.4).
+struct VerifiedIdentity: Sendable {
+    let provider: Components.Schemas.AuthProvider
+    /// The provider's stable ID for the person (`sub`, or the normalized email for magic links).
+    let subject: String
+    let email: String?
+    let emailVerified: Bool
+    /// Only Google, and Apple on the first sign-in, provide one.
+    let displayName: String?
+}
+
+/// The rules for finding or creating the account behind a verified identity, and signing
+/// in (spec §3.4, §4.5). Storage is `UserStore` and `IdentityStore`.
+struct Accounts: Sendable {
+    let postgres: PostgresClient
+    let userStore: UserStore
+    let identityStore: IdentityStore
+    let sessions: Sessions
+    let users: Users
+    let timeSource: any TimeSource
+    let logger: Logger
+
+    /// How many times resolution is retried when a concurrent sign-in created the same
+    /// identity or email first.
+    static let resolutionAttempts = 3
+
+    /// Signs in: resolves the account (spec §4.5), refuses suspended users (spec §3.4), and
+    /// opens a new session.
+    ///
+    /// - Throws: `APIError(.accountSuspended)`.
+    func signIn(_ identity: VerifiedIdentity) async throws -> Components.Schemas.AuthResponse {
+        let userID = try await resolve(identity)
+        // The user was resolved just now, in a committed transaction, so the row exists.
+        let user = try await userStore.find(id: userID, on: postgres)!
+        guard !user.isSuspended else { throw APIError(.accountSuspended) }
+
+        let tokens = try await sessions.create(userID: userID)
+        return Components.Schemas.AuthResponse(tokens: tokens, user: try await users.me(user.profile))
+    }
+
+    /// Account resolution and linking (spec §4.5):
+    /// 1. A known identity signs in its user.
+    /// 2. Otherwise a verified email that matches a user attaches the identity to them.
+    /// 3. Otherwise a new user is created. Only a verified email is stored on the user.
+    ///
+    /// A missing display name is filled in from the provider. Concurrent sign-ins of the same
+    /// new identity or email resolve to one user.
+    func resolve(_ identity: VerifiedIdentity) async throws -> UUID {
+        try await resolve(identity, attempt: 1)
+    }
+
+    private func resolve(_ identity: VerifiedIdentity, attempt: Int) async throws -> UUID {
+        do {
+            return try await resolveOnce(identity)
+        } catch where error.isUniqueViolation && attempt < Self.resolutionAttempts {
+            // Another sign-in created this identity or email first; try again and find it.
+            return try await resolve(identity, attempt: attempt + 1)
+        }
+    }
+
+    private func resolveOnce(_ identity: VerifiedIdentity) async throws -> UUID {
+        let email = identity.email.map(ProfileRules.normalizedEmail)
+        let verifiedEmail = identity.emailVerified ? email : nil
+        let displayName = ProfileRules.providerDisplayName(identity.displayName)
+        let now = timeSource.now
+
+        return try await postgres.withTransaction(logger: logger) { connection in
+            if let known = try await identityStore.userID(
+                provider: identity.provider, subject: identity.subject, on: connection
+            ) {
+                return known
+            }
+
+            let userID: UUID
+            if let verifiedEmail, let existing = try await userStore.id(forEmail: verifiedEmail, on: connection) {
+                userID = existing
+                try await userStore.fillMissingDisplayName(userID: existing, with: displayName, on: connection)
+            } else {
+                userID = try await userStore.create(
+                    displayName: displayName, email: verifiedEmail, createdAt: now, on: connection
+                )
+            }
+            try await identityStore.insert(
+                userID: userID,
+                provider: identity.provider,
+                subject: identity.subject,
+                email: email,
+                emailVerified: identity.emailVerified,
+                createdAt: now,
+                on: connection
+            )
+            return userID
+        }
+    }
+}
+
+extension Error {
+    /// Whether a transaction failed on Postgres's unique-constraint violation.
+    var isUniqueViolation: Bool {
+        let cause = (self as? PostgresTransactionError)?.closureError as? PSQLError
+        return cause?.serverInfo?[.sqlState] == PostgresError.Code.uniqueViolation.raw
+    }
+}
