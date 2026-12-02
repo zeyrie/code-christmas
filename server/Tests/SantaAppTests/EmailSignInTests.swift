@@ -9,9 +9,12 @@ import Configuration
 import Crypto
 import Foundation
 import HTTPTypes
+import Hummingbird
 import HummingbirdTesting
 import PostgresNIO
 import SantaAPI
+import SMTPClient
+import Synchronization
 import Testing
 @testable import SantaApp
 
@@ -376,5 +379,199 @@ struct EmailConfigurationTests {
         #expect(config.email.sender == "log")
         #expect(config.http.trustedProxies == ["10.0.0.1", "10.0.0.2"])
         #expect(config.http.publicBaseURL == "https://santa.example")
+    }
+}
+
+@Suite("Trusted proxy ranges")
+struct IPAddressRangeTests {
+    @Test("Addresses and CIDR ranges match exactly the addresses inside them", arguments: [
+        ("10.0.0.0/8", "10.255.3.4", true), ("10.0.0.0/8", "11.0.0.1", false),
+        ("172.16.0.0/12", "172.31.255.255", true), ("172.16.0.0/12", "172.32.0.0", false),
+        ("192.168.1.0/25", "192.168.1.127", true), ("192.168.1.0/25", "192.168.1.128", false),
+        ("127.0.0.1", "127.0.0.1", true), ("127.0.0.1", "127.0.0.2", false),
+        ("0.0.0.0/0", "8.8.8.8", true),
+        ("fd00::/8", "fd12:3456::1", true), ("fd00::/8", "fe80::1", false),
+        ("::1", "::1", true), ("::1", "::2", false),
+        // An IPv4-mapped IPv6 peer counts as its IPv4 address.
+        ("10.0.0.0/8", "::ffff:10.1.2.3", true),
+        // IPv4 ranges never match IPv6 addresses, and the reverse.
+        ("10.0.0.0/8", "fd00::1", false), ("fd00::/8", "10.0.0.1", false),
+        ("10.0.0.0/8", "not an address", false),
+    ])
+    func contains(range: String, address: String, expected: Bool) throws {
+        #expect(try #require(IPAddressRange(range)).contains(address) == expected)
+    }
+
+    @Test("Things that aren't addresses or ranges are refused", arguments: [
+        "", "10.0.0", "10.0.0.0/33", "fd00::/129", "10.0.0.0/-1", "10.0.0.0/x", "localhost", "10.0.0.0/8/8",
+    ])
+    func invalid(text: String) {
+        #expect(IPAddressRange(text) == nil)
+    }
+
+    @Test("A proxy inside a trusted range has its X-Forwarded-For believed; one outside doesn't")
+    func resolveWithRanges() {
+        let trusted: Set<String> = ["10.0.0.0/8", "not-a-range"]
+        #expect(ClientAddress.resolve(peer: "10.0.1.5", forwardedFor: "203.0.113.9, 10.0.1.9", trustedProxies: trusted) == "203.0.113.9")
+        #expect(ClientAddress.resolve(peer: "192.0.2.1", forwardedFor: "203.0.113.9", trustedProxies: trusted) == "192.0.2.1")
+    }
+}
+
+@Suite("SMTP email and configurable limits")
+struct SandboxSupportTests {
+    static let from = SMTPAddress("santa@example.com", name: "Secret Santa")
+    static let email = MagicLinkEmail.message(to: "ann@example.com", link: "https://x/auth/email?t=tok", code: "123456")
+
+    final class Delivered: Sendable {
+        let messages = Mutex<[SMTPMessage]>([])
+    }
+
+    /// A sender whose deliveries are recorded or fail with `error`, logging to `recorder`.
+    static func sender(_ recorder: LogRecorder, failingWith error: (any Error)? = nil, delivered: Delivered? = nil) throws -> SMTPEmailSender {
+        let logs = try Logs(defaultLevel: .debug, componentLevels: nil, format: .text, factory: recorder.factory)
+        return SMTPEmailSender(from: from, logger: logs.logger(.email)) { message in
+            if let error { throw error }
+            delivered?.messages.withLock { $0.append(message) }
+        }
+    }
+
+    @Test("Each email goes out as one plain-text message from the configured sender to its address")
+    func smtpSend() async throws {
+        let recorder = LogRecorder()
+        let delivered = Delivered()
+        try await Self.sender(recorder, delivered: delivered).send(Self.email)
+        #expect(delivered.messages.withLock { $0 } == [
+            SMTPMessage(from: Self.from, to: [SMTPAddress("ann@example.com")], subject: Self.email.subject, textBody: Self.email.textBody),
+        ])
+        let logged = try #require(recorder.entries(LogMessage.emailSent, from: .email).first)
+        #expect(logged.level == .debug)
+        #expect(!logged.text.contains("ann@example.com") && !logged.text.contains("123456"))
+    }
+
+    @Test("A refusal is logged as its step and code, without the server's words, and sending fails")
+    func smtpRefused() async throws {
+        let recorder = LogRecorder()
+        let refusal = SMTPError.rejected(step: .recipient, code: 550, message: "5.1.1 <ann@example.com> no such user")
+        await #expect(throws: EmailDeliveryError.failed) { try await Self.sender(recorder, failingWith: refusal).send(Self.email) }
+        let logged = try #require(recorder.entries(LogMessage.emailFailed, from: .email).first)
+        #expect(logged.level == .error)
+        #expect(logged.metadata[SMTPEmailSender.EmailLogKey.smtpStep] == "recipient")
+        #expect(logged.metadata[SMTPEmailSender.EmailLogKey.smtpCode] == "550")
+        #expect(!logged.text.contains("ann@example.com"))
+    }
+
+    @Test("Other failures are logged as the error, and sending fails")
+    func smtpOtherFailure() async throws {
+        let recorder = LogRecorder()
+        await #expect(throws: EmailDeliveryError.failed) { try await Self.sender(recorder, failingWith: SMTPError.timeout).send(Self.email) }
+        let logged = try #require(recorder.entries(LogMessage.emailFailed, from: .email).first)
+        #expect(logged.metadata[LogKey.error] == "\(String(reflecting: SMTPError.timeout))")
+    }
+
+    @Test("The configured sender talks to the configured SMTP server")
+    func smtpClientWired() async throws {
+        // Nothing listens on port 9, so the attempt fails, which proves it was made.
+        let client = SMTPClient(configuration: SMTPConfiguration(host: "127.0.0.1", port: 9, security: .none))
+        let logs = try Logs(defaultLevel: .critical, componentLevels: nil, format: .text)
+        let sender = SMTPEmailSender(client: client, from: Self.from, logger: logs.logger(.email))
+        await #expect(throws: EmailDeliveryError.failed) { try await sender.send(Self.email) }
+    }
+
+    static func settings(
+        host: String? = "smtp.example.com", port: Int? = nil, security: String = "starttls",
+        username: String? = nil, password: String? = nil
+    ) -> AppConfig.SMTP {
+        AppConfig.SMTP(host: host, port: port, security: security, username: username, password: password, clientName: "santa.example.com")
+    }
+
+    @Test("SMTP settings are checked: a host, a known security, both credentials or neither, none never with credentials", arguments: [
+        (settings(host: nil), ConfigurationError.missingSMTPHost),
+        (settings(host: ""), .missingSMTPHost),
+        (settings(security: "ssl"), .invalidSMTPSecurity("ssl")),
+        (settings(username: "u"), .incompleteSMTPCredentials),
+        (settings(password: "p"), .incompleteSMTPCredentials),
+        (settings(security: "none", username: "u", password: "p"), .insecureSMTPCredentials),
+    ])
+    func smtpSettingsRefused(settings: AppConfig.SMTP, expected: ConfigurationError) {
+        #expect(throws: expected) { try SMTPConfiguration(settings) }
+    }
+
+    @Test("Valid SMTP settings become the client's configuration")
+    func smtpSettingsAccepted() throws {
+        let login = try SMTPConfiguration(Self.settings(port: 2525, security: "tls", username: "u", password: "p"))
+        #expect(login.host == "smtp.example.com" && login.port == 2525 && login.security == .tls)
+        #expect(login.credentials == SMTPConfiguration.Credentials(username: "u", password: "p"))
+        #expect(login.clientName == "santa.example.com")
+        let mailbox = try SMTPConfiguration(Self.settings(security: "none"))
+        #expect(mailbox.port == 25 && mailbox.credentials == nil)
+    }
+
+    @Test("EMAIL_SENDER=smtp is checked at startup, and an unencrypted connection is warned about", arguments: ["none", "starttls"])
+    func smtpStartup(security: String) async throws {
+        var config = TestDatabase.baseConfig()
+        config.email.sender = "smtp"
+        await #expect(throws: ConfigurationError.missingSMTPHost) { _ = try await buildApplication(config: config) }
+
+        config.email.smtp = Self.settings(port: 2525, security: security)
+        let recorder = LogRecorder()
+        _ = try await buildApplication(config: config, logHandlers: recorder.factory)
+        #expect(recorder.entries(LogMessage.smtpUnencrypted, from: .server).map(\.level) == (security == "none" ? [.warning] : []))
+        #expect(recorder.entries(LogMessage.emailLogMode).isEmpty)
+        let line = try #require(recorder.entries(LogMessage.configured, from: .server).first)
+        let summary = try #require(line.metadata["configuration"].map { "\($0)" })
+        #expect(summary.contains("smtp.example.com") && summary.contains("2525"))
+    }
+
+    /// The variable names are written out on purpose: they're what operators set.
+    @Test("Environment variable names map to the email, SMTP and limit settings, with the spec's limits as defaults")
+    func environmentNames() {
+        let set = AppConfig(reader: ConfigReader(provider: EnvironmentVariablesProvider(environmentVariables: [
+            "EMAIL_FROM_ADDRESS": "s@x.co", "EMAIL_FROM_NAME": "S",
+            "SMTP_HOST": "mailpit", "SMTP_PORT": "1025", "SMTP_SECURITY": "none",
+            "SMTP_USERNAME": "u", "SMTP_PASSWORD": "p", "SMTP_CLIENT_NAME": "santa.test",
+            "LIMITS_EMAIL_STARTS_PER_ADDRESS": "7", "LIMITS_EMAIL_STARTS_PER_CLIENT": "1000", "LIMITS_FAILED_INVITE_LOOKUPS": "50",
+        ])))
+        #expect(set.email.fromAddress == "s@x.co" && set.email.fromName == "S")
+        let smtp = set.email.smtp
+        #expect(smtp.host == "mailpit" && smtp.port == 1025 && smtp.security == "none")
+        #expect(smtp.username == "u" && smtp.password == "p" && smtp.clientName == "santa.test")
+        #expect(set.limits.emailStartsPerAddress == 7)
+        #expect(set.limits.emailStartsPerClient == 1000)
+        #expect(set.limits.failedInviteLookups == 50)
+
+        let defaults = AppConfig(reader: ConfigReader(provider: EnvironmentVariablesProvider(environmentVariables: [:])))
+        #expect(defaults.email.smtp.host == nil && defaults.email.smtp.port == nil)
+        #expect(defaults.email.smtp.security == "starttls" && defaults.email.smtp.clientName == "localhost")
+        #expect(defaults.limits.emailStartsPerAddress == 5)
+        #expect(defaults.limits.emailStartsPerClient == 20)
+        #expect(defaults.limits.failedInviteLookups == 10)
+    }
+
+    @Test("A configured limit is the one enforced", arguments: [2, 8])
+    func configuredLimitsApply(perAddress: Int) async throws {
+        try await withAuthHarness(configure: { $0.limits.emailStartsPerAddress = perAddress }) { harness in
+            for _ in 0..<perAddress {
+                SessionTests.expectStatus(try await EmailSignInTests.start("ann@example.com", in: harness), .accepted)
+            }
+            SessionTests.expectStatus(try await EmailSignInTests.start("ann@example.com", in: harness), .tooManyRequests, .rateLimited)
+        }
+    }
+
+    @Test("A raised per-client limit lets one client start many sign-ins")
+    func raisedClientLimit() async throws {
+        try await withAuthHarness(configure: { $0.limits.emailStartsPerClient = 100 }) { harness in
+            for index in 0..<30 {
+                try await harness.services.emailSignIn.start(email: "user\(index)@example.com", clientAddress: "203.0.113.7")
+            }
+        }
+    }
+
+    @Test("A configured invite-lookup limit is the one enforced")
+    func configuredInviteLimit() async throws {
+        try await withAuthHarness(configure: { $0.limits.failedInviteLookups = 2 }) { harness in
+            let bob = try await harness.user("Bob")
+            for _ in 0..<2 { SessionTests.expectStatus(try await harness.send(.get, Endpoint.invite("ZZZZZZZZ"), token: bob), .notFound) }
+            SessionTests.expectStatus(try await harness.send(.get, Endpoint.invite("ZZZZZZZZ"), token: bob), .tooManyRequests, .rateLimited)
+        }
     }
 }

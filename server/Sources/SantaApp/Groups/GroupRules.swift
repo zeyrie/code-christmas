@@ -23,7 +23,8 @@ enum GroupRules {
     /// The organizer may send a wishlist reminder at most once in this long, per group.
     static let reminderInterval: TimeInterval = 24 * 60 * 60
 
-    /// Failed invite-code lookups allowed per user in `inviteLookupWindow` (spec §5.3).
+    /// Failed invite-code lookups allowed per user in `inviteLookupWindow` (spec §5.3): the
+    /// default of `AppConfig.Limits`.
     static let failedInviteLookups = 10
     static let inviteLookupWindow: TimeInterval = 60 * 60
 

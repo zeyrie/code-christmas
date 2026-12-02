@@ -46,6 +46,8 @@ enum LogMessage {
     static let configured: Logger.Message = "Server configured"
     static let emailLogMode: Logger.Message =
         "EMAIL_SENDER is log: emails, with their links and codes, are written to the log instead of sent. Never use this in production."
+    static let smtpUnencrypted: Logger.Message =
+        "SMTP_SECURITY is none: email travels to the SMTP server unencrypted. Test mailboxes only."
     // http
     static let request: Logger.Message = "Request"
     static let unhandledError: Logger.Message = "Unhandled error"
@@ -72,6 +74,8 @@ enum LogMessage {
     static let magicLinkRejected: Logger.Message = "Magic link rejected"
     static let magicLinkBurned: Logger.Message = "Magic link challenge burned after too many wrong codes"
     static let emailLogged: Logger.Message = "Email written to the log instead of sent"
+    static let emailSent: Logger.Message = "Email accepted by the SMTP server"
+    static let emailFailed: Logger.Message = "Email not accepted by the SMTP server"
     // providers
     static let providersNotConfigured: Logger.Message = "Sign-in providers not configured; their endpoints answer 501"
     static let providerNotConfigured: Logger.Message = "Sign-in refused: provider not configured"

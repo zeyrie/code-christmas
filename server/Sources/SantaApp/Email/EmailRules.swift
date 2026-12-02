@@ -21,7 +21,8 @@ enum EmailRules {
     /// Bytes in the code HMAC key.
     static let codeKeyByteCount = 32
 
-    /// Rate limits on starting sign-ins, counted over `rateLimitWindow`.
+    /// Rate limits on starting sign-ins, counted over `rateLimitWindow`: the spec's values
+    /// (§4.4), and the defaults of `AppConfig.Limits`, which a test environment can raise.
     static let startsPerEmail = 5
     static let startsPerClient = 20
     static let rateLimitWindow: TimeInterval = 60 * 60

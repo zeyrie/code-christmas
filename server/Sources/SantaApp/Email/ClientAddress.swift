@@ -19,10 +19,15 @@ enum ClientAddress {
     /// trusted proxy; then the client is the rightmost address in it that isn't itself a
     /// trusted proxy (RFC 7239 §5.2: each proxy appends the address it received from).
     /// Otherwise anyone could pick their own address and escape the limit.
+    ///
+    /// Trusted proxies are addresses or CIDR ranges (`10.0.0.0/8`); entries that are neither
+    /// are ignored.
     static func resolve(peer: String?, forwardedFor: String?, trustedProxies: Set<String>) -> String? {
-        guard let peer, trustedProxies.contains(peer), let forwardedFor else { return peer }
+        let ranges = trustedProxies.compactMap(IPAddressRange.init)
+        func isTrusted(_ address: String) -> Bool { ranges.contains { $0.contains(address) } }
+        guard let peer, isTrusted(peer), let forwardedFor else { return peer }
         let hops = forwardedFor.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        return hops.reversed().first { !$0.isEmpty && !trustedProxies.contains($0) } ?? peer
+        return hops.reversed().first { !$0.isEmpty && !isTrusted($0) } ?? peer
     }
 }
 

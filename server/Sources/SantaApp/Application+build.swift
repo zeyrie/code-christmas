@@ -12,6 +12,7 @@ import OpenAPIHummingbird
 import PostgresMigrations
 import PostgresNIO
 import SantaAPI
+import SMTPClient
 
 /// Builds the server. Used by the executable and by tests.
 ///
@@ -80,8 +81,14 @@ public func buildApplication(
         try await migrations.apply(client: postgres, logger: databaseLogger, dryRun: false)
     }
     serverLogger.info(LogMessage.configured, metadata: [LogKey.configuration: .dictionary(config.loggableSummary(logs))])
-    if emailSender == nil, EmailSenderKind(rawValue: config.email.sender) == .log {
-        serverLogger.warning(LogMessage.emailLogMode)
+    if emailSender == nil {
+        // `AppServices` has already refused an unknown sender.
+        switch EmailSenderKind(rawValue: config.email.sender)! {
+        case .log: serverLogger.warning(LogMessage.emailLogMode)
+        case .smtp where config.email.smtp.security == SMTPConfiguration.Security.none.rawValue:
+            serverLogger.warning(LogMessage.smtpUnencrypted)
+        case .smtp: break
+        }
     }
     let unconfigured = [
         services.providerSignIn.apple == nil ? Components.Schemas.AuthProvider.apple.rawValue : nil,
@@ -105,6 +112,10 @@ extension AppConfig {
             "auth_issuer": .string(auth.issuer),
             "auth_audience": .string(auth.audience),
             "email_sender": .string(email.sender),
+            "smtp_host": .string(email.smtp.host ?? ""),
+            "smtp_port": .string(email.smtp.port.map { "\($0)" } ?? ""),
+            "smtp_security": .string(email.smtp.security),
+            "smtp_username_set": "\(email.smtp.username != nil)",
             "google_client_ids": .array(google.clientIDs.map { .string($0) }),
             "apple_bundle_ids": .array(apple.bundleIDs.map { .string($0) }),
             "apple_team_id": .string(apple.teamID ?? ""),
@@ -113,6 +124,9 @@ extension AppConfig {
             "terms_version": "\(terms.currentVersion)",
             "max_members": "\(limits.maxMembers)",
             "max_exclusions": "\(limits.maxExclusions)",
+            "email_starts_per_address": "\(limits.emailStartsPerAddress)",
+            "email_starts_per_client": "\(limits.emailStartsPerClient)",
+            "failed_invite_lookups": "\(limits.failedInviteLookups)",
             "log_format": .string(logFormat.rawValue),
             "log_levels": .dictionary(
                 Dictionary(uniqueKeysWithValues: LogComponent.allCases.map {

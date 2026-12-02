@@ -38,6 +38,8 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-http-types.git", from: "1.8.0"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.14.0"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.86.0"),
+        // Already in the graph through async-http-client; the SMTP client uses it directly.
+        .package(url: "https://github.com/apple/swift-nio-ssl.git", from: "2.29.0"),
         .package(url: "https://github.com/vapor/jwt-kit.git", from: "5.9.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", from: "4.0.0"),
         .package(url: "https://github.com/swift-server/async-http-client.git", from: "1.37.0"),
@@ -62,11 +64,23 @@ let package = Package(
             name: "DrawEngine",
             swiftSettings: swiftSettings
         ),
+        // Sending email over SMTP (STARTTLS or TLS, AUTH PLAIN or LOGIN). Self-contained, on
+        // SwiftNIO and NIOSSL only, so it can become a package of its own.
+        .target(
+            name: "SMTPClient",
+            dependencies: [
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOSSL", package: "swift-nio-ssl"),
+            ],
+            swiftSettings: swiftSettings
+        ),
         // The application: configuration, routing, errors, database, migrations.
         .target(
             name: "SantaApp",
             dependencies: [
                 "SantaAPI",
+                "SMTPClient",
                 .product(name: "Hummingbird", package: "hummingbird"),
                 .product(name: "PostgresNIO", package: "postgres-nio"),
                 .product(name: "PostgresMigrations", package: "postgres-migrations"),
@@ -96,6 +110,7 @@ let package = Package(
             dependencies: [
                 "SantaApp",
                 "SantaAPI",
+                "SMTPClient",
                 .product(name: "Hummingbird", package: "hummingbird"),
                 .product(name: "HummingbirdTesting", package: "hummingbird"),
                 .product(name: "PostgresNIO", package: "postgres-nio"),
@@ -108,6 +123,18 @@ let package = Package(
                 .product(name: "OpenAPIRuntime", package: "swift-openapi-runtime"),
                 .product(name: "PostgresMigrations", package: "postgres-migrations"),
                 .product(name: "Yams", package: "Yams"),
+            ],
+            // Read by path in tests, not bundled.
+            exclude: ["Fixtures"],
+            swiftSettings: swiftSettings
+        ),
+        .testTarget(
+            name: "SMTPClientTests",
+            dependencies: [
+                "SMTPClient",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOSSL", package: "swift-nio-ssl"),
             ],
             // Read by path in tests, not bundled.
             exclude: ["Fixtures"],

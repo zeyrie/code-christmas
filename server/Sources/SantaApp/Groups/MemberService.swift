@@ -19,6 +19,7 @@ struct MemberService: Sendable {
     let memberships: MembershipStore
     let rateLimits: RateLimitStore
     let maxMembers: Int
+    let failedInviteLookups: Int
     let timeSource: any TimeSource
     let logger: Logger
 
@@ -27,7 +28,7 @@ struct MemberService: Sendable {
     /// `GET /invites/{code}`: what a group is, before joining (spec §5.3).
     ///
     /// - Throws: `APIError(.notFound)` for an unknown code, or `.rateLimited` after
-    ///   `GroupRules.failedInviteLookups` unknown codes in an hour.
+    ///   the configured number of unknown codes in an hour (10 by default).
     func preview(code typed: String, for userID: UUID) async throws -> Components.Schemas.InvitePreview {
         let found = try await lookUp(code: typed, for: userID)
         let isMember = try await memberships.find(groupID: found.group.id, userID: userID, on: postgres) != nil
@@ -85,7 +86,7 @@ struct MemberService: Sendable {
         let failures = try await rateLimits.count(
             .failedInviteLookup, key: userID.wire, since: now.addingTimeInterval(-GroupRules.inviteLookupWindow), on: postgres
         )
-        if failures.count >= GroupRules.failedInviteLookups {
+        if failures.count >= failedInviteLookups {
             let retryAfter = EmailSignIn.retryAfter(failures.earliest!, window: GroupRules.inviteLookupWindow, now: now)
             logger.notice(LogMessage.inviteLookupRateLimited, metadata: [LogKey.retryAfter: "\(retryAfter)"])
             throw APIError(.rateLimited, retryAfter: retryAfter)

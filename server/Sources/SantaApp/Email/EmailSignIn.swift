@@ -18,6 +18,7 @@ struct EmailSignIn: Sendable {
     let sender: any EmailSender
     let accounts: Accounts
     let publicBaseURL: String
+    let limits: AppConfig.Limits
     let timeSource: any TimeSource
     let logger: Logger
 
@@ -46,8 +47,8 @@ struct EmailSignIn: Sendable {
     /// address has an account.
     ///
     /// - Throws: `APIError(.validationFailed)` for an implausible address, or
-    ///   `APIError(.rateLimited)` with `Retry-After` past 5 starts per hour for the address or
-    ///   20 per hour from the client.
+    ///   `APIError(.rateLimited)` with `Retry-After` past the configured starts per hour for the
+    ///   address (5 by default) or from the client (20 by default).
     func start(email rawEmail: String, clientAddress: String?) async throws {
         let email = ProfileRules.normalizedEmail(rawEmail)
         guard EmailRules.isPlausibleEmail(email) else {
@@ -62,12 +63,12 @@ struct EmailSignIn: Sendable {
         let outcome: StartOutcome = try await postgres.withTransaction(logger: logger) { connection in
             try await store.lock(email: email, on: connection)
             let byEmail = try await store.starts(email: email, since: windowStart, on: connection)
-            if byEmail.count >= EmailRules.startsPerEmail {
+            if byEmail.count >= limits.emailStartsPerAddress {
                 return .rateLimited(scope: .email, retryAfter: Self.retryAfter(byEmail.earliest!, now: now))
             }
             if let clientAddress {
                 let byClient = try await store.starts(clientAddress: clientAddress, since: windowStart, on: connection)
-                if byClient.count >= EmailRules.startsPerClient {
+                if byClient.count >= limits.emailStartsPerClient {
                     return .rateLimited(scope: .client, retryAfter: Self.retryAfter(byClient.earliest!, now: now))
                 }
             }

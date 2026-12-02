@@ -30,9 +30,11 @@ default; set `LINUX_TEST_CPUS` and `LINUX_TEST_MEMORY` to change that.
 |---|---|
 | `SantaAPI` | Types and server stubs generated from `api/openapi.yaml` (symlinked in). |
 | `DrawEngine` | The draw (spec §6): check, single-cycle draw, insert, repair. Pure Swift, no dependencies. |
+| `SMTPClient` | Sends plain-text email over SMTP: STARTTLS or implicit TLS, `AUTH PLAIN` or `LOGIN`, RFC 5322 and MIME encoding. Depends only on SwiftNIO and NIOSSL and knows nothing of the app, so it can become a package of its own. |
 | `SantaApp` | `buildApplication`, configuration, error handling, database, migrations, `APIHandler`. |
 | `SantaServer` | The `santa-server` executable. |
 | `DrawEngineTests` | Property tests over seeded random groups, checked against brute force on small groups. No database needed. |
+| `SMTPClientTests` | The whole conversation against a scripted fake SMTP server on localhost (plain, STARTTLS and TLS, with a fixture certificate), plus the encoding. No database or network needed. |
 | `SantaAppTests` | Swift Testing. Each test gets its own fresh database, dropped afterwards. |
 
 Endpoints that aren't built yet are in `SantaApp/API/APIHandler+NotImplemented.swift` and
@@ -127,12 +129,20 @@ Read from environment variables. Defaults suit local development.
 | `AUTH_ISSUER` / `AUTH_AUDIENCE` | `secret-santa` / `secret-santa-api` |
 | `GOOGLE_CLIENT_IDS` | none (Google sign-in off). Accepted ID-token audiences: the iOS client ID and the server client ID Android uses, comma-separated. |
 | `APPLE_BUNDLE_IDS` / `APPLE_TEAM_ID` / `APPLE_KEY_ID` / `APPLE_PRIVATE_KEY` | none (Sign in with Apple off). All four or none: a partial set stops the server. The private key is the `.p8` PEM; newlines may be written as `\n`. |
-| `EMAIL_SENDER` | `log`: writes emails, link and code included, to the log. Local work only; the server warns at startup. |
+| `EMAIL_SENDER` | `log`: writes emails, link and code included, to the log. Local work only; the server warns at startup. `smtp`: submits them to the `SMTP_*` server. |
+| `EMAIL_FROM_ADDRESS` / `EMAIL_FROM_NAME` | `no-reply@santa.localhost` / `Secret Santa` |
+| `SMTP_HOST` | none; required for `smtp` |
+| `SMTP_SECURITY` | `starttls` (required upgrade, port 587), `tls` (implicit, 465), or `none` (test mailboxes such as Mailpit only; the server warns at startup) |
+| `SMTP_PORT` | the usual port for `SMTP_SECURITY` |
+| `SMTP_USERNAME` / `SMTP_PASSWORD` | none: both, or neither to send without logging in. Refused with `none`. |
+| `SMTP_CLIENT_NAME` | `localhost`: the name given in `EHLO` |
 | `HTTP_PUBLIC_BASE_URL` | `http://127.0.0.1:8080`: the origin used in emailed links |
-| `HTTP_TRUSTED_PROXIES` | `127.0.0.1,::1`: proxies whose `X-Forwarded-For` is believed |
+| `HTTP_TRUSTED_PROXIES` | `127.0.0.1,::1`: proxies whose `X-Forwarded-For` is believed; addresses or CIDR ranges such as `10.0.0.0/8` |
 | `TERMS_CURRENT_VERSION` | `1` |
 | `LIMITS_MAX_MEMBERS` | `30` |
 | `LIMITS_MAX_EXCLUSIONS` | `100` |
+| `LIMITS_EMAIL_STARTS_PER_ADDRESS` / `LIMITS_EMAIL_STARTS_PER_CLIENT` | `5` / `20`: magic-link starts per hour (spec §4.4). Test environments raise the per-client one, since every automated request comes from one address. |
+| `LIMITS_FAILED_INVITE_LOOKUPS` | `10`: unknown invite codes per user per hour (spec §5.3) |
 | `LOG_LEVEL` | `info`: the level for every component without its own |
 | `LOG_COMPONENT_LEVELS` | none. Per-component levels, such as `auth=debug,database=warning`. An unknown component or level stops the server. |
 | `LOG_FORMAT` | `text`; `json` writes one JSON object per line for log collectors |

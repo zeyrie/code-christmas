@@ -7,6 +7,7 @@
 
 import Logging
 import PostgresNIO
+import SMTPClient
 
 /// Everything handlers and middleware use, built once at startup.
 struct AppServices: Sendable {
@@ -49,7 +50,7 @@ struct AppServices: Sendable {
     ) async throws {
         let key = try SigningKey(configured: config.auth.signingKey)
         let codeKey = try EmailCodeKey(configured: config.auth.emailCodeKey)
-        let configuredSender = try Self.emailSender(named: config.email.sender, logger: logs.logger(.email))
+        let configuredSender = try Self.emailSender(config.email, logger: logs.logger(.email))
         let google = GoogleSettings(config.google)
         let apple = try AppleSettings(config.apple)
         let tokens = await AccessTokens(
@@ -95,6 +96,7 @@ struct AppServices: Sendable {
             sender: emailSender ?? configuredSender,
             accounts: accounts,
             publicBaseURL: config.http.publicBaseURL,
+            limits: config.limits,
             timeSource: timeSource,
             logger: logs.logger(.email)
         )
@@ -136,7 +138,8 @@ struct AppServices: Sendable {
         self.groups = groupService
         self.members = MemberService(
             postgres: postgres, groupService: groupService, groups: groupStore, memberships: membershipStore,
-            rateLimits: rateLimitStore, maxMembers: config.limits.maxMembers, timeSource: timeSource, logger: groupsLogger
+            rateLimits: rateLimitStore, maxMembers: config.limits.maxMembers,
+            failedInviteLookups: config.limits.failedInviteLookups, timeSource: timeSource, logger: groupsLogger
         )
         self.wishlists = WishlistService(
             postgres: postgres, groupService: groupService, groups: groupStore, memberships: membershipStore,
@@ -148,10 +151,15 @@ struct AppServices: Sendable {
     ///
     /// - Throws: `ConfigurationError.unknownEmailSender` for anything else, rather than
     ///   quietly writing emails to the log.
-    static func emailSender(named name: String, logger: Logger) throws(ConfigurationError) -> any EmailSender {
-        switch EmailSenderKind(rawValue: name) {
-        case .log: LogEmailSender(logger: logger)
-        case nil: throw .unknownEmailSender(name)
+    static func emailSender(_ config: AppConfig.Email, logger: Logger) throws(ConfigurationError) -> any EmailSender {
+        switch EmailSenderKind(rawValue: config.sender) {
+        case .log:
+            return LogEmailSender(logger: logger)
+        case .smtp:
+            let client = SMTPClient(configuration: try SMTPConfiguration(config.smtp))
+            return SMTPEmailSender(client: client, from: SMTPAddress(config.fromAddress, name: config.fromName), logger: logger)
+        case nil:
+            throw .unknownEmailSender(config.sender)
         }
     }
 }

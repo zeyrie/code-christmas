@@ -19,6 +19,7 @@ Temporary Items
 
 # SwiftPM
 .build/
+.build-linux/
 .swiftpm/
 
 # Xcode (opening Package.swift in Xcode)

@@ -246,18 +246,23 @@ session manager (§2.2).
    the same email in the app. (It can't show the code: only its HMAC is stored.) It's sent
    with `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and a strict CSP, so the
    token in its URL doesn't leak. This keeps email link scanners from using up the token.
-6. Rate limits: 5 starts / hour / email; 20 starts / hour / client address. Both are
+6. Rate limits: 5 starts / hour / email; 20 starts / hour / client address. (These, and the
+   invite-lookup limit of §5.3, are configuration with these values as defaults, so a test
+   environment can raise them.) Both are
    counted from the challenges themselves (how many were created in the last hour), so
    they survive restarts. Over a limit, `429 rate_limited` with `Retry-After` set to when
    the earliest start in the window turns an hour old.
-   The client address is the connection's, except behind a trusted proxy (Caddy;
-   `HTTP_TRUSTED_PROXIES`, default the same host), where it's the rightmost
+   The client address is the connection's, except behind a trusted proxy (Caddy or Traefik;
+   `HTTP_TRUSTED_PROXIES`, addresses or CIDR ranges, default the same host), where it's the rightmost
    `X-Forwarded-For` hop that isn't itself a trusted proxy. Anyone else's
    `X-Forwarded-For` is ignored, so it can't be used to dodge the limit.
-7. Until a real provider is set up (§11), `EMAIL_SENDER=log` writes each email, with its link
-   and code, to the log instead of sending it. It is for local work only: the server warns
-   at startup whenever it's on, and an unknown `EMAIL_SENDER` stops the server rather than
-   falling back to it.
+7. Email is submitted over SMTP (`EMAIL_SENDER=smtp`), to the provider's submission server
+   in production and to a test mailbox (Mailpit) in test environments, so the server has no
+   test-only sender. `EMAIL_SENDER=log` writes each email, with its link and code, to the
+   log instead of sending it. It is for local work only: the server warns at startup
+   whenever it's on, and an unknown `EMAIL_SENDER` stops the server rather than falling
+   back to it. An email the SMTP server doesn't accept fails the request (500); the log
+   records the step and reply code, never the server's text, which can repeat the address.
 
 ### 4.5 Account resolution and linking
 After a provider identity has been verified:
@@ -728,8 +733,8 @@ Web routes served by the server, outside the API: `/.well-known/apple-app-site-a
   whether to move to it is decided at deployment, S10.)
 - **Zoho Catalyst:** still to be evaluated. It is only viable if it can run a Swift
   binary or container *and* provide Postgres (its native Data Store is not Postgres).
-- **Email:** a transactional email provider (Postmark recommended), with SPF, DKIM,
-  and DMARC set up on the domain.
+- **Email:** a transactional email provider reached over SMTP submission (STARTTLS or
+  TLS, with a login), with SPF, DKIM, and DMARC set up on the domain.
 - **Push:** APNs token-based auth (`.p8`), and FCM HTTP v1 with a service account.
 - **Environments:** local (Postgres in Apple `container`) and production. Add staging when it's needed.
 

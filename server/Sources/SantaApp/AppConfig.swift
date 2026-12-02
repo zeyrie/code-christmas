@@ -7,6 +7,7 @@
 
 public import Configuration
 public import Logging
+import SMTPClient
 
 /// Server configuration, read once at startup.
 ///
@@ -17,8 +18,8 @@ public struct AppConfig: Sendable {
     public struct HTTP: Sendable {
         public var host: String
         public var port: Int
-        /// Addresses of reverse proxies (Caddy) whose `X-Forwarded-For` is believed. Requests
-        /// from anywhere else are identified by their own address.
+        /// Addresses or CIDR ranges of reverse proxies (Caddy, Traefik) whose `X-Forwarded-For`
+        /// is believed. Requests from anywhere else are identified by their own address.
         public var trustedProxies: Set<String>
         /// The server's public origin, such as `https://santa.example`, used in links sent by
         /// email.
@@ -71,6 +72,27 @@ public struct AppConfig: Sendable {
         /// included, to the log instead of sending it: for local work only. Checked at startup:
         /// an unknown value stops the server rather than falling back to `log`.
         public var sender: String
+        /// The `From` of every email.
+        public var fromAddress: String
+        public var fromName: String
+        /// For `smtp`: the server to submit mail to (`SMTP_*`). Checked at startup when
+        /// `smtp` is the sender.
+        public var smtp: SMTP
+    }
+
+    /// The SMTP server for `EMAIL_SENDER=smtp`: a provider's submission server, or a test
+    /// mailbox such as Mailpit.
+    public struct SMTP: Sendable {
+        public var host: String?
+        /// Defaults to the usual port for `security`: 587, 465 or 25.
+        public var port: Int?
+        /// `starttls` (the default), `tls`, or `none` for test mailboxes only.
+        public var security: String
+        /// Set both, or neither to send without logging in.
+        public var username: String?
+        public var password: String?
+        /// The name the server gives in `EHLO`.
+        public var clientName: String
     }
 
     /// Terms of service (spec §3.2).
@@ -85,6 +107,13 @@ public struct AppConfig: Sendable {
         public var maxMembers: Int
         /// Maximum exclusion pairs per group.
         public var maxExclusions: Int
+        /// Magic-link starts per address per hour (spec §4.4).
+        public var emailStartsPerAddress: Int
+        /// Magic-link starts per client address per hour (spec §4.4). Every request of an
+        /// automated test run comes from one address, so test environments raise this.
+        public var emailStartsPerClient: Int
+        /// Unknown invite codes per user per hour (spec §5.3).
+        public var failedInviteLookups: Int
     }
 
     /// Configuration key names. Scopes are joined with their keys, so `Key.HTTP.scope` +
@@ -118,6 +147,18 @@ public struct AppConfig: Sendable {
         enum Email {
             static let scope: ConfigKey = "email"
             static let sender: ConfigKey = "sender"
+            static let fromAddress: ConfigKey = "fromAddress"
+            static let fromName: ConfigKey = "fromName"
+        }
+
+        enum SMTP {
+            static let scope: ConfigKey = "smtp"
+            static let host: ConfigKey = "host"
+            static let port: ConfigKey = "port"
+            static let security: ConfigKey = "security"
+            static let username: ConfigKey = "username"
+            static let password: ConfigKey = "password"
+            static let clientName: ConfigKey = "clientName"
         }
 
         enum Google {
@@ -142,6 +183,9 @@ public struct AppConfig: Sendable {
             static let scope: ConfigKey = "limits"
             static let maxMembers: ConfigKey = "maxMembers"
             static let maxExclusions: ConfigKey = "maxExclusions"
+            static let emailStartsPerAddress: ConfigKey = "emailStartsPerAddress"
+            static let emailStartsPerClient: ConfigKey = "emailStartsPerClient"
+            static let failedInviteLookups: ConfigKey = "failedInviteLookups"
         }
 
         enum Log {
@@ -165,6 +209,13 @@ public struct AppConfig: Sendable {
 
         enum Email {
             static let sender = EmailSenderKind.log.rawValue
+            static let fromAddress = "no-reply@santa.localhost"
+            static let fromName = "Secret Santa"
+        }
+
+        enum SMTP {
+            static let security = SMTPConfiguration.Security.startTLS.rawValue
+            static let clientName = SMTPConfiguration.defaultClientName
         }
 
         enum Postgres {
@@ -244,7 +295,12 @@ public struct AppConfig: Sendable {
         )
 
         let email = reader.scoped(to: Key.Email.scope)
-        self.email = Email(sender: email.string(forKey: Key.Email.sender, default: Default.Email.sender))
+        self.email = Email(
+            sender: email.string(forKey: Key.Email.sender, default: Default.Email.sender),
+            fromAddress: email.string(forKey: Key.Email.fromAddress, default: Default.Email.fromAddress),
+            fromName: email.string(forKey: Key.Email.fromName, default: Default.Email.fromName),
+            smtp: SMTP(reader: reader.scoped(to: Key.SMTP.scope))
+        )
 
         let google = reader.scoped(to: Key.Google.scope)
         self.google = Google(clientIDs: google.stringArray(forKey: Key.Google.clientIDs, default: []))
@@ -265,7 +321,10 @@ public struct AppConfig: Sendable {
         let limits = reader.scoped(to: Key.Limits.scope)
         self.limits = Limits(
             maxMembers: limits.int(forKey: Key.Limits.maxMembers, default: Default.Limits.maxMembers),
-            maxExclusions: limits.int(forKey: Key.Limits.maxExclusions, default: Default.Limits.maxExclusions)
+            maxExclusions: limits.int(forKey: Key.Limits.maxExclusions, default: Default.Limits.maxExclusions),
+            emailStartsPerAddress: limits.int(forKey: Key.Limits.emailStartsPerAddress, default: EmailRules.startsPerEmail),
+            emailStartsPerClient: limits.int(forKey: Key.Limits.emailStartsPerClient, default: EmailRules.startsPerClient),
+            failedInviteLookups: limits.int(forKey: Key.Limits.failedInviteLookups, default: GroupRules.failedInviteLookups)
         )
 
         let log = reader.scoped(to: Key.Log.scope)
@@ -274,5 +333,18 @@ public struct AppConfig: Sendable {
         let format = log.string(forKey: Key.Log.format, default: Default.Log.format.rawValue)
         self.logFormat = LogFormat(rawValue: format) ?? Default.Log.format
         self.logComponentLevels = log.string(forKey: Key.Log.componentLevels)
+    }
+}
+
+extension AppConfig.SMTP {
+    init(reader smtp: ConfigReader) {
+        self.init(
+            host: smtp.string(forKey: AppConfig.Key.SMTP.host),
+            port: smtp.int(forKey: AppConfig.Key.SMTP.port),
+            security: smtp.string(forKey: AppConfig.Key.SMTP.security, default: AppConfig.Default.SMTP.security),
+            username: smtp.string(forKey: AppConfig.Key.SMTP.username),
+            password: smtp.string(forKey: AppConfig.Key.SMTP.password, isSecret: true),
+            clientName: smtp.string(forKey: AppConfig.Key.SMTP.clientName, default: AppConfig.Default.SMTP.clientName)
+        )
     }
 }

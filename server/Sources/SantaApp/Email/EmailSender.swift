@@ -14,8 +14,7 @@ public struct EmailMessage: Sendable, Equatable {
     public let textBody: String
 }
 
-/// Delivers email. The real provider arrives with deployment (spec §11); until then emails go
-/// to the log, and tests capture them.
+/// Delivers email: over SMTP, or to the log for local work; tests capture them.
 public protocol EmailSender: Sendable {
     func send(_ message: EmailMessage) async throws
 }
@@ -24,6 +23,8 @@ public protocol EmailSender: Sendable {
 public enum EmailSenderKind: String, Sendable, CaseIterable {
     /// Writes emails to the log instead of sending them. Local work only.
     case log
+    /// Submits to an SMTP server (`SMTP_*`).
+    case smtp
 }
 
 /// Writes each email to the log, at `notice`, instead of sending it (spec §12). Its lines

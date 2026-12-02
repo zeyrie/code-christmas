@@ -8,6 +8,7 @@
 import Crypto
 import Foundation
 import Logging
+import SMTPClient
 
 /// The Ed25519 key that signs access tokens, and its key ID.
 struct SigningKey: Sendable {
@@ -45,6 +46,11 @@ public enum ConfigurationError: Error, Equatable, CustomStringConvertible {
     case invalidApplePrivateKey
     /// The `EMAIL_SENDER` value that isn't a known sender.
     case unknownEmailSender(String)
+    case missingSMTPHost
+    /// The `SMTP_SECURITY` value that isn't one.
+    case invalidSMTPSecurity(String)
+    case incompleteSMTPCredentials
+    case insecureSMTPCredentials
     /// The entry of `LOG_COMPONENT_LEVELS` that isn't `component=level`.
     case invalidLogComponentLevels(String)
 
@@ -66,6 +72,15 @@ public enum ConfigurationError: Error, Equatable, CustomStringConvertible {
         case .unknownEmailSender(let value):
             "EMAIL_SENDER '\(value)' is not a known sender. Senders: "
                 + EmailSenderKind.allCases.map(\.rawValue).joined(separator: ", ") + "."
+        case .missingSMTPHost:
+            "EMAIL_SENDER is smtp but SMTP_HOST is not set."
+        case .invalidSMTPSecurity(let value):
+            "SMTP_SECURITY '\(value)' is not one of: "
+                + SMTPConfiguration.Security.allCases.map(\.rawValue).joined(separator: ", ") + "."
+        case .incompleteSMTPCredentials:
+            "Set both SMTP_USERNAME and SMTP_PASSWORD, or neither to send without logging in."
+        case .insecureSMTPCredentials:
+            "SMTP_SECURITY is none, so SMTP_USERNAME and SMTP_PASSWORD would travel unencrypted. Use starttls or tls."
         case .invalidLogComponentLevels(let entry):
             "LOG_COMPONENT_LEVELS entry '\(entry)' must be component=level. Components: "
                 + LogComponent.allCases.map(\.rawValue).joined(separator: ", ")
