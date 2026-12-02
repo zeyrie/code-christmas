@@ -42,12 +42,21 @@ struct Accounts: Sendable {
     ///
     /// - Throws: `APIError(.accountSuspended)`.
     func signIn(_ identity: VerifiedIdentity) async throws -> Components.Schemas.AuthResponse {
-        let userID = try await resolve(identity)
+        let (userID, outcome) = try await resolve(identity)
         // The user was resolved just now, in a committed transaction, so the row exists.
         let user = try await userStore.find(id: userID, on: postgres)!
-        guard !user.isSuspended else { throw APIError(.accountSuspended) }
+        let metadata: Logger.Metadata = [
+            LogKey.userID: .string(userID.wire),
+            LogKey.provider: .string(identity.provider.rawValue),
+            LogKey.outcome: .string(outcome.rawValue),
+        ]
+        guard !user.isSuspended else {
+            logger.notice(LogMessage.suspendedSignIn, metadata: metadata)
+            throw APIError(.accountSuspended)
+        }
 
         let tokens = try await sessions.create(userID: userID)
+        logger.info(LogMessage.signedIn, metadata: metadata)
         return Components.Schemas.AuthResponse(tokens: tokens, user: try await users.me(user.profile))
     }
 
@@ -58,20 +67,30 @@ struct Accounts: Sendable {
     ///
     /// A missing display name is filled in from the provider. Concurrent sign-ins of the same
     /// new identity or email resolve to one user.
-    func resolve(_ identity: VerifiedIdentity) async throws -> UUID {
+    func resolve(_ identity: VerifiedIdentity) async throws -> (userID: UUID, outcome: Resolution) {
         try await resolve(identity, attempt: 1)
     }
 
-    private func resolve(_ identity: VerifiedIdentity, attempt: Int) async throws -> UUID {
+    /// Which rule of spec §4.5 found the user.
+    enum Resolution: String, Sendable {
+        case knownIdentity = "known_identity"
+        case linkedByEmail = "linked_by_email"
+        case newUser = "new_user"
+    }
+
+    private func resolve(_ identity: VerifiedIdentity, attempt: Int) async throws -> (userID: UUID, outcome: Resolution) {
         do {
             return try await resolveOnce(identity)
         } catch where error.isUniqueViolation && attempt < Self.resolutionAttempts {
             // Another sign-in created this identity or email first; try again and find it.
+            logger.debug(LogMessage.resolutionRetried, metadata: [
+                LogKey.provider: .string(identity.provider.rawValue), LogKey.attempt: "\(attempt + 1)",
+            ])
             return try await resolve(identity, attempt: attempt + 1)
         }
     }
 
-    private func resolveOnce(_ identity: VerifiedIdentity) async throws -> UUID {
+    private func resolveOnce(_ identity: VerifiedIdentity) async throws -> (userID: UUID, outcome: Resolution) {
         let email = identity.email.map(ProfileRules.normalizedEmail)
         let verifiedEmail = identity.emailVerified ? email : nil
         let displayName = ProfileRules.providerDisplayName(identity.displayName)
@@ -81,17 +100,20 @@ struct Accounts: Sendable {
             if let known = try await identityStore.userID(
                 provider: identity.provider, subject: identity.subject, on: connection
             ) {
-                return known
+                return (known, .knownIdentity)
             }
 
             let userID: UUID
+            let outcome: Resolution
             if let verifiedEmail, let existing = try await userStore.id(forEmail: verifiedEmail, on: connection) {
                 userID = existing
+                outcome = .linkedByEmail
                 try await userStore.fillMissingDisplayName(userID: existing, with: displayName, on: connection)
             } else {
                 userID = try await userStore.create(
                     displayName: displayName, email: verifiedEmail, createdAt: now, on: connection
                 )
+                outcome = .newUser
             }
             try await identityStore.insert(
                 userID: userID,
@@ -102,7 +124,7 @@ struct Accounts: Sendable {
                 createdAt: now,
                 on: connection
             )
-            return userID
+            return (userID, outcome)
         }
     }
 }

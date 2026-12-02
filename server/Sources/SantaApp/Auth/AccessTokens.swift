@@ -7,6 +7,7 @@
 
 import Foundation
 import JWTKit
+import Logging
 
 /// Claims of an access token (RFC 9068 §2.2), plus `sid`, the session it belongs to.
 struct AccessTokenClaims: JWTPayload, Equatable {
@@ -34,13 +35,31 @@ struct AccessTokens: Sendable {
     let issuer: String
     let audience: String
     let timeSource: any TimeSource
+    let logger: Logger
     private let keys: JWTKeyCollection
 
-    init(key: SigningKey, issuer: String, audience: String, timeSource: any TimeSource) async {
+    /// Why a token was rejected, for the log. Never includes the token.
+    enum Rejection: String {
+        case malformed
+        case unexpectedHeader = "unexpected_header"
+        case badSignature = "bad_signature"
+        case wrongIssuerOrAudience = "wrong_issuer_or_audience"
+        case invalidClaims = "invalid_claims"
+        case expired
+    }
+
+    init(
+        key: SigningKey,
+        issuer: String,
+        audience: String,
+        timeSource: any TimeSource,
+        logger: Logger = Logger(label: LogComponent.auth.label)
+    ) async {
         self.key = key
         self.issuer = issuer
         self.audience = audience
         self.timeSource = timeSource
+        self.logger = logger
         // Stored under its `kid` only, with no default key, so a token naming any other
         // `kid` is rejected.
         self.keys = await JWTKeyCollection().add(
@@ -72,24 +91,40 @@ struct AccessTokens: Sendable {
     /// - Throws: `APIError(.tokenExpired)` if it was valid but its time is up, otherwise
     ///   `APIError(.unauthenticated)` for anything wrong: malformed, another `typ`, `alg` or
     ///   `kid`, a bad signature, or another issuer or audience.
+    ///
+    /// Expiry is routine and logged at `debug`. Anything else could be tampering and is logged
+    /// at `notice` with its reason.
     func verify(_ token: String) async throws(APIError) -> VerifiedAccessToken {
-        guard let header = Self.header(of: token),
-            header.typ == AuthRules.accessTokenType,
+        guard let header = Self.header(of: token) else { throw reject(.malformed) }
+        guard header.typ == AuthRules.accessTokenType,
             header.alg == AuthRules.signingAlgorithm,
             header.kid == key.keyID
-        else { throw APIError(.unauthenticated) }
+        else { throw reject(.unexpectedHeader) }
 
         let claims: AccessTokenClaims
         do {
             claims = try await keys.verify(token, as: AccessTokenClaims.self)
         } catch {
-            throw APIError(.unauthenticated)
+            throw reject(.badSignature)
         }
-        guard claims.iss.value == issuer, claims.aud.value.contains(audience),
-            let userID = UUID(wire: claims.sub.value), let sessionID = UUID(wire: claims.sid)
-        else { throw APIError(.unauthenticated) }
-        guard timeSource.now < claims.exp.value else { throw APIError(.tokenExpired) }
+        guard claims.iss.value == issuer, claims.aud.value.contains(audience) else {
+            throw reject(.wrongIssuerOrAudience)
+        }
+        guard let userID = UUID(wire: claims.sub.value), let sessionID = UUID(wire: claims.sid) else {
+            throw reject(.invalidClaims)
+        }
+        guard timeSource.now < claims.exp.value else { throw reject(.expired) }
         return VerifiedAccessToken(userID: userID, sessionID: sessionID)
+    }
+
+    /// Logs a rejection and returns the error to throw.
+    private func reject(_ rejection: Rejection) -> APIError {
+        logger.log(
+            level: rejection == .expired ? .debug : .notice,
+            LogMessage.accessTokenRejected,
+            metadata: [LogKey.reason: .string(rejection.rawValue)]
+        )
+        return APIError(rejection == .expired ? .tokenExpired : .unauthenticated)
     }
 
     /// The JOSE header fields we check, without trusting anything else in the token yet.

@@ -30,6 +30,7 @@ enum TestDatabase {
         var config = AppConfig(reader: ConfigReader(provider: EnvironmentVariablesProvider()))
         // The server refuses to start without a signing key; tests use one made per run.
         config.auth.signingKey = TestKeys.signingKey
+        config.auth.emailCodeKey = TestKeys.emailCodeKey
         return config
     }
 

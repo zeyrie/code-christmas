@@ -39,14 +39,42 @@ enum DatabaseConstants {
     static let migrationTableName = "schema_migrations"
 }
 
-/// Keys used in structured log metadata. Never log tokens, codes, or assignment pairs (spec §8).
-enum LogMetadataKey {
-    static let error = "error"
-}
-
-/// Fixed log messages. Variable details go in metadata, not in the message.
+/// Fixed log messages. Variable details go in metadata (`LogKey`), not in the message, so
+/// lines can be searched and counted by message.
 enum LogMessage {
+    // server
+    static let configured: Logger.Message = "Server configured"
+    static let emailLogMode: Logger.Message =
+        "EMAIL_SENDER is log: emails, with their links and codes, are written to the log instead of sent. Never use this in production."
+    // http
+    static let request: Logger.Message = "Request"
     static let unhandledError: Logger.Message = "Unhandled error"
+    static let requestFailed: Logger.Message = "Request failed"
+    // auth
+    static let accessTokenRejected: Logger.Message = "Access token rejected"
+    static let sessionCheckFailed: Logger.Message = "Session check failed"
+    static let onboardingRequired: Logger.Message = "Request blocked until onboarding is finished"
+    // sessions
+    static let sessionCreated: Logger.Message = "Session created"
+    static let refreshTokenRotated: Logger.Message = "Refresh token rotated"
+    static let refreshTokenReused: Logger.Message = "Refresh token reused: session revoked"
+    static let refreshRejected: Logger.Message = "Refresh rejected"
+    static let suspendedRefresh: Logger.Message = "Refresh by a suspended user: all their sessions revoked"
+    static let sessionRevoked: Logger.Message = "Session revoked"
+    // accounts
+    static let signedIn: Logger.Message = "Signed in"
+    static let suspendedSignIn: Logger.Message = "Sign-in refused: account suspended"
+    static let resolutionRetried: Logger.Message = "Account resolution retried after a concurrent sign-in"
+    // email
+    static let magicLinkSent: Logger.Message = "Magic link sent"
+    static let magicLinkRateLimited: Logger.Message = "Magic link start rate limited"
+    static let magicLinkRedeemed: Logger.Message = "Magic link redeemed"
+    static let magicLinkRejected: Logger.Message = "Magic link rejected"
+    static let magicLinkBurned: Logger.Message = "Magic link challenge burned after too many wrong codes"
+    static let emailLogged: Logger.Message = "Email written to the log instead of sent"
+    // users
+    static let profileUpdated: Logger.Message = "Profile updated"
+    static let profileUpdateRejected: Logger.Message = "Profile update rejected"
 }
 
 /// Human-readable `detail` text for problem responses.
@@ -58,4 +86,7 @@ enum ErrorDetail {
 enum FieldErrorMessage {
     static let displayNameLength = "Must be 1 to 100 characters after trimming."
     static let termsVersion = "Must be the current terms version."
+    static let email = "Must be an email address."
+    static let code = "Must be 6 digits."
+    static let verifyShape = "Send either token, or email and code."
 }

@@ -18,7 +18,16 @@ import OpenAPIRuntime
 /// runtime's `ServerError`), request-decoding failures from the generated code, and
 /// Hummingbird's own errors (for example an unknown route). Anything else is a 500, with
 /// the details logged but never sent to the client.
+///
+/// Unexpected errors are logged at `error` with everything known about them; expected ones
+/// (a client sending a bad token, say) at `debug` with their code.
 struct ProblemMiddleware<Context: RequestContext>: RouterMiddleware {
+    let logger: Logger
+
+    init(logger: Logger = Logger(label: LogComponent.http.label)) {
+        self.logger = logger
+    }
+
     func handle(
         _ request: Request,
         context: Context,
@@ -29,10 +38,9 @@ struct ProblemMiddleware<Context: RequestContext>: RouterMiddleware {
         } catch {
             let apiError = Self.apiError(for: error)
             if apiError.code == .internalError {
-                context.logger.error(
-                    LogMessage.unhandledError,
-                    metadata: [LogMetadataKey.error: "\(String(reflecting: error))"]
-                )
+                logger.error(LogMessage.unhandledError, metadata: [LogKey.error: "\(String(reflecting: error))"])
+            } else {
+                logger.debug(LogMessage.requestFailed, metadata: [LogKey.errorCode: .string(apiError.code.rawValue)])
             }
             return ProblemResponse.make(for: apiError)
         }

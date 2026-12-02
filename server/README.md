@@ -8,7 +8,8 @@ Contract: [`api/openapi.yaml`](../api/openapi.yaml). Build order: [`docs/plan.md
 
 ```sh
 scripts/db.sh start          # Postgres 18 in Apple `container` on 127.0.0.1:5432
-export AUTH_SIGNING_KEY="$(openssl rand -base64 32)"   # required; the server won't start without it
+export AUTH_SIGNING_KEY="$(openssl rand -base64 32)"     # required
+export AUTH_EMAIL_CODE_KEY="$(openssl rand -base64 32)"  # required
 swift run santa-server       # http://127.0.0.1:8080/v1/health → 204
 swift test                   # needs the database running
 scripts/linux-test.sh        # the same tests on Linux (Swift 6.4, Ubuntu 24.04) in Apple `container`
@@ -71,6 +72,28 @@ behaviour that matters most (locks, constraints, rollback) only exists there.
 `ArchitectureTests` fails if SQL or a direct query appears anywhere outside the stores,
 the migrations and `QueryRunner.swift`.
 
+**Logging.** Each part of the server has its own logger (`santa.server`, `http`, `auth`,
+`sessions`, `accounts`, `users`, `email`, `database`), so one part can be turned up in
+production without the rest: `LOG_COMPONENT_LEVELS=auth=debug`.
+
+| Level | Used for |
+|---|---|
+| `trace` | Driver internals (Postgres) |
+| `debug` | Routine refusals: expired token, failed validation, onboarding gate, retries |
+| `info` | Normal events: access line per request, sign-in (and how the account was found), session created or revoked, profile updated, magic link sent or redeemed |
+| `notice` | Worth a look: a token that fails its signature or header checks, a suspended user acting, a burned challenge, a rate limit hit |
+| `warning` | Likely abuse: a reused refresh token |
+| `error` | Unexpected failures, with full detail (only in the log, never in the response) |
+
+Rules for new code:
+- Messages are fixed text in `LogMessage`; details go in metadata under `LogKey` names, so
+  lines can be searched and counted.
+- Metadata holds IDs, counts, reasons and durations. Never tokens, codes, email addresses
+  or names (`LoggingTests` runs a whole session and fails if any appear).
+- Every line written while handling a request gets `request_id`, plus `user_id` and
+  `session_id` once authenticated, automatically.
+- Each meaningful event is logged once, by the service that decides it, not by stores.
+
 **No free-standing string literals.** Paths, media types, config keys and defaults, table
 names, log messages, metadata keys and error text are each defined once and referenced
 by name:
@@ -99,10 +122,16 @@ Read from environment variables. Defaults suit local development.
 | `POSTGRES_HOST` / `POSTGRES_PORT` | `127.0.0.1` / `5432` |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DATABASE` | `santa` / `santa` / `santa` |
 | `AUTH_SIGNING_KEY` | none: **required**. Base64 of a 32-byte Ed25519 seed (`openssl rand -base64 32`). |
+| `AUTH_EMAIL_CODE_KEY` | none: **required**. Base64 of 32 bytes, the key for magic-link code HMACs. |
 | `AUTH_ISSUER` / `AUTH_AUDIENCE` | `secret-santa` / `secret-santa-api` |
+| `EMAIL_SENDER` | `log`: writes emails, link and code included, to the log. Local work only; the server warns at startup. |
+| `HTTP_PUBLIC_BASE_URL` | `http://127.0.0.1:8080`: the origin used in emailed links |
+| `HTTP_TRUSTED_PROXIES` | `127.0.0.1,::1`: proxies whose `X-Forwarded-For` is believed |
 | `TERMS_CURRENT_VERSION` | `1` |
 | `LIMITS_MAX_MEMBERS` | `30` |
 | `LIMITS_MAX_EXCLUSIONS` | `100` |
-| `LOG_LEVEL` | `info` |
+| `LOG_LEVEL` | `info`: the level for every component without its own |
+| `LOG_COMPONENT_LEVELS` | none. Per-component levels, such as `auth=debug,database=warning`. An unknown component or level stops the server. |
+| `LOG_FORMAT` | `text`; `json` writes one JSON object per line for log collectors |
 
 Errors are returned as RFC 9457 `application/problem+json`, with a `code` from spec §10.

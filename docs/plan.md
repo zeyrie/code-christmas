@@ -10,6 +10,8 @@ Every segment ends with:
 - The same build and tests green on Linux (`server/scripts/linux-test.sh`: Swift 6.4 on
   Ubuntu 24.04, the production platform), so nothing Apple-only slips in.
 - `api/openapi.yaml` and `docs/spec.md` updated if anything changed.
+- New behaviour logs its meaningful events (see the logging conventions in `server/README.md`),
+  with tests that the events are logged and that nothing secret is.
 - A review, then a commit only once you've approved it.
 
 **Testing rules** (apply to every segment):

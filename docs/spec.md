@@ -89,8 +89,8 @@ AuthIdentity  id, userId, provider(apple|google|email), subject, email?,
 Session       id, userId, refreshTokenHash, createdAt, lastUsedAt, expiresAt,
               revokedAt?              -- one sign-in on one device; id is the token's `sid`
 RetiredRefreshToken tokenHash, sessionId, retiredAt   -- earlier tokens, for reuse detection
-EmailChallenge id, emailNormalized, tokenHash, codeHash, attempts, createdAt,
-              expiresAt, consumedAt?
+EmailChallenge id, emailNormalized, tokenHash, codeHMAC, attempts, clientAddress?,
+              createdAt, expiresAt, consumedAt?
 AppleToken    userId, refreshToken          -- only used to revoke on deletion
 ```
 
@@ -207,10 +207,23 @@ session manager (§2.2).
      guesses per hour against 10⁶ codes.
    - A successful redemption proves the address, so the email identity counts as
      **verified** for account linking (§4.5).
-5. **A `GET` never consumes a token.** The `/auth/email` web page only shows
-   "Open in the app, or enter code XXXXXX". This keeps email link scanners from using
-   up the token.
-6. Rate limits: 5 starts / hour / email; 20 starts / hour / IP.
+5. **A `GET` never consumes a token.** The `/auth/email` web page never reads the token: it
+   only says to open the link on the phone with the app, or to enter the 6-digit code from
+   the same email in the app. (It can't show the code: only its HMAC is stored.) It's sent
+   with `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and a strict CSP, so the
+   token in its URL doesn't leak. This keeps email link scanners from using up the token.
+6. Rate limits: 5 starts / hour / email; 20 starts / hour / client address. Both are
+   counted from the challenges themselves (how many were created in the last hour), so
+   they survive restarts. Over a limit, `429 rate_limited` with `Retry-After` set to when
+   the earliest start in the window turns an hour old.
+   The client address is the connection's, except behind a trusted proxy (Caddy;
+   `HTTP_TRUSTED_PROXIES`, default the same host), where it's the rightmost
+   `X-Forwarded-For` hop that isn't itself a trusted proxy. Anyone else's
+   `X-Forwarded-For` is ignored, so it can't be used to dodge the limit.
+7. Until a real provider is set up (§11), `EMAIL_SENDER=log` writes each email, with its link
+   and code, to the log instead of sending it. It is for local work only: the server warns
+   at startup whenever it's on, and an unknown `EMAIL_SENDER` stops the server rather than
+   falling back to it.
 
 ### 4.5 Account resolution and linking
 After a provider identity has been verified:
@@ -530,7 +543,7 @@ would keep its key on the same machine as the data, so it would add little.
 | Backups | Daily `pg_dump`, encrypted with `age` before leaving the host, stored off-site, with tested restores. |
 | Access control | Every query is scoped to the caller's memberships. Assignment reads are limited to `giverId = caller`. Wishlist reads are limited to the owner and the owner's Santa. |
 | Pair secrecy | No endpoint returns another member's assignment or Santa. The organizer has no special view. |
-| Logging | Never log assignment pairs, tokens, or codes. Log request IDs and user IDs only. |
+| Logging | Structured logs per component (`server`, `http`, `auth`, `sessions`, `accounts`, `users`, `email`, `database`), each with its own level (`LOG_LEVEL`, `LOG_COMPONENT_LEVELS`), as text or JSON lines (`LOG_FORMAT`). Every line written during a request carries its request ID, and once authenticated the user and session IDs. One access line per request with the route **template** (never the path, which carries invite codes and IDs), status and duration. Never logged: assignment pairs, tokens, codes, email addresses, names. The only exception is `EMAIL_SENDER=log` in local work (§4.4). |
 | Push | Never names a giftee. |
 | Secrets | Read from environment / systemd credentials: access-token signing key (Ed25519), email-code HMAC key, Apple `.p8`, APNs key, FCM service account, email API key. |
 | Rate limiting | Auth and join limits as specified. Generic 600 requests / 10 min / user elsewhere. |

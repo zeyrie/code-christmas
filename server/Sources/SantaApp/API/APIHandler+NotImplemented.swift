@@ -18,14 +18,6 @@ extension APIHandler {
         throw APIError.notImplemented
     }
 
-    func startEmailSignIn(_ input: Operations.StartEmailSignIn.Input) async throws -> Operations.StartEmailSignIn.Output {
-        throw APIError.notImplemented
-    }
-
-    func verifyEmailSignIn(_ input: Operations.VerifyEmailSignIn.Input) async throws -> Operations.VerifyEmailSignIn.Output {
-        throw APIError.notImplemented
-    }
-
     func deleteMe(_ input: Operations.DeleteMe.Input) async throws -> Operations.DeleteMe.Output {
         throw APIError.notImplemented
     }

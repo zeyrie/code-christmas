@@ -27,7 +27,8 @@ enum Database {
 
     /// All migrations, in order. Append new ones; never reorder or edit applied ones.
     static let migrations: [any DatabaseMigration] = [
-        CreateAccounts()
+        CreateAccounts(),
+        CreateEmailChallenges(),
     ]
 
     static func makeMigrations() async -> DatabaseMigrations {

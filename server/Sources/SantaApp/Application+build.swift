@@ -17,27 +17,49 @@ import SantaAPI
 ///
 /// Before the server accepts requests, all pending database migrations are applied.
 ///
-/// - Parameter timeSource: The clock every expiry decision uses. Tests pass one they control.
+/// - Parameters:
+///   - timeSource: The clock every expiry decision uses. Tests pass one they control.
+///   - logHandlers: Where log lines go. Defaults to standard output in the configured format;
+///     tests pass one that captures them.
+///   - emailSender: Overrides the sender `EMAIL_SENDER` names; tests pass one that captures emails.
 /// - Throws: `ConfigurationError` if required configuration is missing or invalid, so the
 ///   server refuses to start.
 public func buildApplication(
     config: AppConfig,
-    timeSource: any TimeSource = SystemTimeSource()
+    timeSource: any TimeSource = SystemTimeSource(),
+    logHandlers: Logs.HandlerFactory? = nil,
+    emailSender: (any EmailSender)? = nil
 ) async throws -> some ApplicationProtocol {
-    var logger = Logger(label: ServerConstants.loggerLabel)
-    logger.logLevel = config.logLevel
+    let logs = try Logs(
+        defaultLevel: config.logLevel,
+        componentLevels: config.logComponentLevels,
+        format: config.logFormat,
+        factory: logHandlers
+    )
+    let serverLogger = logs.logger(.server)
+    let databaseLogger = logs.logger(.database)
 
-    let postgres = Database.makeClient(config: config.postgres, logger: logger)
+    let postgres = Database.makeClient(config: config.postgres, logger: databaseLogger)
     let migrations = await Database.makeMigrations()
+    let services = try await AppServices(
+        config: config, postgres: postgres, timeSource: timeSource, logs: logs, emailSender: emailSender
+    )
 
-    let router = Router()
-    router.add(middleware: ProblemMiddleware())
-    // Logs method, path and status with the request ID; never headers or bodies (spec §8).
-    router.add(middleware: LogRequestsMiddleware(.info))
+    let httpLogger = logs.logger(.http)
+    let router = Router(context: AppRequestContext.self)
+    // Outermost, so the access line sees the final status and every line has the request ID.
+    router.add(middleware: RequestLoggingMiddleware(logger: httpLogger))
+    router.add(middleware: ProblemMiddleware(logger: httpLogger))
+    router.add(middleware: ClientAddressMiddleware(trustedProxies: config.http.trustedProxies))
 
-    let services = try await AppServices(config: config, postgres: postgres, timeSource: timeSource, logger: logger)
+    // Outside the API: the page magic links open in a browser (spec §4.4).
+    router.get(.init(EmailRules.landingPath)) { _, _ in LandingPage.response() }
+
     let auth = AuthMiddleware(
-        tokens: services.tokens, sessions: services.sessions, currentTermsVersion: config.terms.currentVersion
+        tokens: services.tokens,
+        sessions: services.sessions,
+        currentTermsVersion: config.terms.currentVersion,
+        logger: logs.logger(.auth)
     )
     try APIHandler(services: services).registerHandlers(
         on: router,
@@ -49,10 +71,39 @@ public func buildApplication(
         router: router,
         configuration: .init(address: .hostname(config.http.host, port: config.http.port)),
         services: [postgres],
-        logger: logger
+        logger: serverLogger
     )
-    app.beforeServerStarts { [logger] in
-        try await migrations.apply(client: postgres, logger: logger, dryRun: false)
+    app.beforeServerStarts { [databaseLogger] in
+        try await migrations.apply(client: postgres, logger: databaseLogger, dryRun: false)
+    }
+    serverLogger.info(LogMessage.configured, metadata: [LogKey.configuration: .dictionary(config.loggableSummary(logs))])
+    if emailSender == nil, EmailSenderKind(rawValue: config.email.sender) == .log {
+        serverLogger.warning(LogMessage.emailLogMode)
     }
     return app
+}
+
+extension AppConfig {
+    /// What the server is running with, for the startup line. No secrets: keys are left out
+    /// (the server only gets this far when both are valid).
+    func loggableSummary(_ logs: Logs) -> Logger.Metadata {
+        [
+            "http": "\(http.host):\(http.port)",
+            "postgres": "\(postgres.username)@\(postgres.host):\(postgres.port)/\(postgres.database)",
+            "auth_issuer": .string(auth.issuer),
+            "auth_audience": .string(auth.audience),
+            "email_sender": .string(email.sender),
+            "public_base_url": .string(http.publicBaseURL),
+            "trusted_proxies": .array(http.trustedProxies.sorted().map { .string($0) }),
+            "terms_version": "\(terms.currentVersion)",
+            "max_members": "\(limits.maxMembers)",
+            "max_exclusions": "\(limits.maxExclusions)",
+            "log_format": .string(logFormat.rawValue),
+            "log_levels": .dictionary(
+                Dictionary(uniqueKeysWithValues: LogComponent.allCases.map {
+                    ($0.rawValue, .string(logs.level(for: $0).rawValue))
+                })
+            ),
+        ]
+    }
 }

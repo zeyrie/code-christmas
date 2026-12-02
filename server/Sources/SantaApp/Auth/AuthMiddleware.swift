@@ -6,6 +6,7 @@
 //
 
 import HTTPTypes
+import Logging
 import OpenAPIRuntime
 import SantaAPI
 
@@ -60,6 +61,12 @@ struct AuthMiddleware: ServerMiddleware {
     let tokens: AccessTokens
     let sessions: Sessions
     let currentTermsVersion: Int
+    let logger: Logger
+
+    /// Why a protected request got no further than the gate, for the log.
+    enum Refusal: String {
+        case missingToken = "missing_token"
+    }
 
     func intercept(
         _ request: HTTPRequest,
@@ -71,11 +78,16 @@ struct AuthMiddleware: ServerMiddleware {
         let policy = AccessPolicy.of(operationID: operationID)
         guard policy != .open else { return try await next(request, body, metadata) }
 
-        guard let token = Self.bearerToken(in: request) else { throw APIError(.unauthenticated) }
+        guard let token = Self.bearerToken(in: request) else {
+            logger.debug(LogMessage.accessTokenRejected, metadata: [LogKey.reason: .string(Refusal.missingToken.rawValue)])
+            throw APIError(.unauthenticated)
+        }
         let caller = try await sessions.authenticate(try await tokens.verify(token))
         if policy == .onboarded, caller.user.needsOnboarding(currentTermsVersion: currentTermsVersion) {
+            logger.debug(LogMessage.onboardingRequired, metadata: [LogKey.userID: .string(caller.user.id.wire)])
             throw APIError(.onboardingRequired)
         }
+        RequestLogContext.caller?.set(caller)
         return try await RequestUser.$current.withValue(caller) {
             try await next(request, body, metadata)
         }

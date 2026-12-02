@@ -118,16 +118,17 @@ struct SessionStore: Sendable {
         ).collect()
     }
 
-    /// Revokes the session that once had this refresh token, if any and not already revoked.
-    func revokeSession(withRetiredToken hash: Data, at now: Date, on db: some QueryRunner) async throws {
-        _ = try await db.run(
-            """
-            UPDATE sessions SET revoked_at = \(now)
-            WHERE revoked_at IS NULL
-              AND id = (SELECT session_id FROM retired_refresh_tokens WHERE token_hash = \(hash))
-            """,
+    /// The session that once had this refresh token, revoked now unless it already was.
+    /// Returns nil if no session ever had it.
+    @discardableResult
+    func revokeSession(withRetiredToken hash: Data, at now: Date, on db: some QueryRunner) async throws -> UUID? {
+        let sessionID = try await db.run(
+            "SELECT session_id FROM retired_refresh_tokens WHERE token_hash = \(hash)",
             logger: logger
-        ).collect()
+        ).decode(UUID.self).collect().first
+        guard let sessionID else { return nil }
+        try await revoke(sessionID: sessionID, at: now, on: db)
+        return sessionID
     }
 
     /// Revokes one session. An already revoked session keeps its original revocation time.

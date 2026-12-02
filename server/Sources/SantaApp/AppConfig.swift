@@ -17,6 +17,12 @@ public struct AppConfig: Sendable {
     public struct HTTP: Sendable {
         public var host: String
         public var port: Int
+        /// Addresses of reverse proxies (Caddy) whose `X-Forwarded-For` is believed. Requests
+        /// from anywhere else are identified by their own address.
+        public var trustedProxies: Set<String>
+        /// The server's public origin, such as `https://santa.example`, used in links sent by
+        /// email.
+        public var publicBaseURL: String
     }
 
     public struct Postgres: Sendable {
@@ -37,6 +43,17 @@ public struct AppConfig: Sendable {
         /// `buildApplication` refuses to start without a valid one. Generate one with
         /// `openssl rand -base64 32`.
         public var signingKey: String?
+        /// Base64 of a 32-byte key for the HMAC of magic-link codes (spec §4.4). Required, like
+        /// `signingKey`.
+        public var emailCodeKey: String?
+    }
+
+    /// Sending email (spec §11).
+    public struct Email: Sendable {
+        /// Which sender delivers email (`EMAIL_SENDER`). `log` writes each email, link and code
+        /// included, to the log instead of sending it: for local work only. Checked at startup:
+        /// an unknown value stops the server rather than falling back to `log`.
+        public var sender: String
     }
 
     /// Terms of service (spec §3.2).
@@ -60,6 +77,8 @@ public struct AppConfig: Sendable {
             static let scope: ConfigKey = "http"
             static let host: ConfigKey = "host"
             static let port: ConfigKey = "port"
+            static let trustedProxies: ConfigKey = "trustedProxies"
+            static let publicBaseURL: ConfigKey = "publicBaseURL"
         }
 
         enum Postgres {
@@ -76,6 +95,12 @@ public struct AppConfig: Sendable {
             static let issuer: ConfigKey = "issuer"
             static let audience: ConfigKey = "audience"
             static let signingKey: ConfigKey = "signingKey"
+            static let emailCodeKey: ConfigKey = "emailCodeKey"
+        }
+
+        enum Email {
+            static let scope: ConfigKey = "email"
+            static let sender: ConfigKey = "sender"
         }
 
         enum Terms {
@@ -92,6 +117,8 @@ public struct AppConfig: Sendable {
         enum Log {
             static let scope: ConfigKey = "log"
             static let level: ConfigKey = "level"
+            static let format: ConfigKey = "format"
+            static let componentLevels: ConfigKey = "componentLevels"
         }
     }
 
@@ -101,6 +128,13 @@ public struct AppConfig: Sendable {
         enum HTTP {
             static let host = "127.0.0.1"
             static let port = 8080
+            /// Caddy runs on the same host (spec §11).
+            static let trustedProxies = ["127.0.0.1", "::1"]
+            static let publicBaseURL = "http://127.0.0.1:8080"
+        }
+
+        enum Email {
+            static let sender = EmailSenderKind.log.rawValue
         }
 
         enum Postgres {
@@ -127,21 +161,33 @@ public struct AppConfig: Sendable {
 
         enum Log {
             static let level = Logger.Level.info
+            static let format = LogFormat.text
         }
     }
 
     public var http: HTTP
     public var postgres: Postgres
     public var auth: Auth
+    public var email: Email
     public var terms: Terms
     public var limits: Limits
+    /// The level for every log component without its own (`LOG_LEVEL`). An unknown value
+    /// falls back to `info`.
     public var logLevel: Logger.Level
+    /// `text` or `json` (`LOG_FORMAT`). An unknown value falls back to `text`.
+    public var logFormat: LogFormat
+    /// Levels for single components, overriding `logLevel` (`LOG_COMPONENT_LEVELS`), such as
+    /// `auth=debug,database=warning`. Checked at startup: an unknown component or level stops
+    /// the server.
+    public var logComponentLevels: String?
 
     public init(reader: ConfigReader) {
         let http = reader.scoped(to: Key.HTTP.scope)
         self.http = HTTP(
             host: http.string(forKey: Key.HTTP.host, default: Default.HTTP.host),
-            port: http.int(forKey: Key.HTTP.port, default: Default.HTTP.port)
+            port: http.int(forKey: Key.HTTP.port, default: Default.HTTP.port),
+            trustedProxies: Set(http.stringArray(forKey: Key.HTTP.trustedProxies, default: Default.HTTP.trustedProxies)),
+            publicBaseURL: http.string(forKey: Key.HTTP.publicBaseURL, default: Default.HTTP.publicBaseURL)
         )
 
         let postgres = reader.scoped(to: Key.Postgres.scope)
@@ -161,8 +207,12 @@ public struct AppConfig: Sendable {
         self.auth = Auth(
             issuer: auth.string(forKey: Key.Auth.issuer, default: Default.Auth.issuer),
             audience: auth.string(forKey: Key.Auth.audience, default: Default.Auth.audience),
-            signingKey: auth.string(forKey: Key.Auth.signingKey, isSecret: true)
+            signingKey: auth.string(forKey: Key.Auth.signingKey, isSecret: true),
+            emailCodeKey: auth.string(forKey: Key.Auth.emailCodeKey, isSecret: true)
         )
+
+        let email = reader.scoped(to: Key.Email.scope)
+        self.email = Email(sender: email.string(forKey: Key.Email.sender, default: Default.Email.sender))
 
         let terms = reader.scoped(to: Key.Terms.scope)
         self.terms = Terms(
@@ -178,5 +228,8 @@ public struct AppConfig: Sendable {
         let log = reader.scoped(to: Key.Log.scope)
         let level = log.string(forKey: Key.Log.level, default: Default.Log.level.rawValue)
         self.logLevel = Logger.Level(rawValue: level) ?? Default.Log.level
+        let format = log.string(forKey: Key.Log.format, default: Default.Log.format.rawValue)
+        self.logFormat = LogFormat(rawValue: format) ?? Default.Log.format
+        self.logComponentLevels = log.string(forKey: Key.Log.componentLevels)
     }
 }

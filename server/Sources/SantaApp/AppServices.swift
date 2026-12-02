@@ -13,6 +13,7 @@ struct AppServices: Sendable {
     let config: AppConfig
     let postgres: PostgresClient
     let timeSource: any TimeSource
+    let logs: Logs
     let tokens: AccessTokens
     let userStore: UserStore
     let identityStore: IdentityStore
@@ -20,35 +21,78 @@ struct AppServices: Sendable {
     let sessions: Sessions
     let users: Users
     let accounts: Accounts
+    let emailChallengeStore: EmailChallengeStore
+    let emailSignIn: EmailSignIn
 
-    /// - Throws: `ConfigurationError` if the signing key is missing or invalid.
-    init(config: AppConfig, postgres: PostgresClient, timeSource: any TimeSource, logger: Logger) async throws {
+    /// - Parameter emailSender: Overrides the sender `config.email.sender` names; tests pass
+    ///   one that captures emails.
+    /// - Throws: `ConfigurationError` if a key is missing or invalid, or the email sender is unknown.
+    init(
+        config: AppConfig,
+        postgres: PostgresClient,
+        timeSource: any TimeSource,
+        logs: Logs,
+        emailSender: (any EmailSender)? = nil
+    ) async throws {
         let key = try SigningKey(configured: config.auth.signingKey)
+        let codeKey = try EmailCodeKey(configured: config.auth.emailCodeKey)
+        let configuredSender = try Self.emailSender(named: config.email.sender, logger: logs.logger(.email))
         let tokens = await AccessTokens(
-            key: key, issuer: config.auth.issuer, audience: config.auth.audience, timeSource: timeSource
+            key: key,
+            issuer: config.auth.issuer,
+            audience: config.auth.audience,
+            timeSource: timeSource,
+            logger: logs.logger(.auth)
         )
-        let userStore = UserStore(logger: logger)
-        let identityStore = IdentityStore(logger: logger)
-        let sessionStore = SessionStore(logger: logger)
+        let database = logs.logger(.database)
+        let userStore = UserStore(logger: database)
+        let identityStore = IdentityStore(logger: database)
+        let sessionStore = SessionStore(logger: database)
         let sessions = Sessions(
-            postgres: postgres, store: sessionStore, tokens: tokens, timeSource: timeSource, logger: logger
+            postgres: postgres, store: sessionStore, tokens: tokens, timeSource: timeSource,
+            logger: logs.logger(.sessions)
         )
         let users = Users(
             postgres: postgres, userStore: userStore, identityStore: identityStore,
-            currentTermsVersion: config.terms.currentVersion
+            currentTermsVersion: config.terms.currentVersion, logger: logs.logger(.users)
         )
         self.config = config
         self.postgres = postgres
         self.timeSource = timeSource
+        self.logs = logs
         self.tokens = tokens
         self.userStore = userStore
         self.identityStore = identityStore
         self.sessionStore = sessionStore
         self.sessions = sessions
         self.users = users
-        self.accounts = Accounts(
+        let accounts = Accounts(
             postgres: postgres, userStore: userStore, identityStore: identityStore, sessions: sessions,
-            users: users, timeSource: timeSource, logger: logger
+            users: users, timeSource: timeSource, logger: logs.logger(.accounts)
         )
+        self.accounts = accounts
+        let emailChallengeStore = EmailChallengeStore(logger: database)
+        self.emailChallengeStore = emailChallengeStore
+        self.emailSignIn = EmailSignIn(
+            postgres: postgres,
+            store: emailChallengeStore,
+            codeKey: codeKey,
+            sender: emailSender ?? configuredSender,
+            accounts: accounts,
+            publicBaseURL: config.http.publicBaseURL,
+            timeSource: timeSource,
+            logger: logs.logger(.email)
+        )
+    }
+
+    /// The sender `EMAIL_SENDER` names.
+    ///
+    /// - Throws: `ConfigurationError.unknownEmailSender` for anything else, rather than
+    ///   quietly writing emails to the log.
+    static func emailSender(named name: String, logger: Logger) throws(ConfigurationError) -> any EmailSender {
+        switch EmailSenderKind(rawValue: name) {
+        case .log: LogEmailSender(logger: logger)
+        case nil: throw .unknownEmailSender(name)
+        }
     }
 }

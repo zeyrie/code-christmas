@@ -52,6 +52,7 @@ struct Users: Sendable {
     let userStore: UserStore
     let identityStore: IdentityStore
     let currentTermsVersion: Int
+    let logger: Logger
 
     /// `PATCH /me` (spec §3.2, §10): only the fields sent change, and nothing is saved unless
     /// every field sent is valid. `acceptedTermsVersion` must be the current version.
@@ -72,7 +73,12 @@ struct Users: Sendable {
         if let sent = request.acceptedTermsVersion, sent != currentTermsVersion {
             errors.append(.init(field: Field.acceptedTermsVersion.rawValue, message: FieldErrorMessage.termsVersion))
         }
-        guard errors.isEmpty else { throw APIError(.validationFailed, fieldErrors: errors) }
+        guard errors.isEmpty else {
+            logger.debug(LogMessage.profileUpdateRejected, metadata: [
+                LogKey.userID: .string(userID.wire), LogKey.fields: .array(errors.map { .string($0.field) }),
+            ])
+            throw APIError(.validationFailed, fieldErrors: errors)
+        }
 
         guard let updated = try await userStore.updateProfile(
             userID: userID,
@@ -80,6 +86,14 @@ struct Users: Sendable {
             acceptedTermsVersion: request.acceptedTermsVersion,
             on: postgres
         ) else { throw APIError(.unauthenticated) }
+        // Which fields changed, never their values.
+        let changed = [
+            request.displayName.map { _ in Field.displayName.rawValue },
+            request.acceptedTermsVersion.map { _ in Field.acceptedTermsVersion.rawValue },
+        ].compactMap { $0 }
+        logger.info(LogMessage.profileUpdated, metadata: [
+            LogKey.userID: .string(userID.wire), LogKey.fields: .array(changed.map { .string($0) }),
+        ])
         return updated.profile
     }
 

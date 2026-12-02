@@ -7,6 +7,7 @@
 
 import Crypto
 import Foundation
+import Logging
 
 /// The Ed25519 key that signs access tokens, and its key ID.
 struct SigningKey: Sendable {
@@ -37,6 +38,12 @@ struct SigningKey: Sendable {
 public enum ConfigurationError: Error, Equatable, CustomStringConvertible {
     case missingSigningKey
     case invalidSigningKey
+    case missingEmailCodeKey
+    case invalidEmailCodeKey
+    /// The `EMAIL_SENDER` value that isn't a known sender.
+    case unknownEmailSender(String)
+    /// The entry of `LOG_COMPONENT_LEVELS` that isn't `component=level`.
+    case invalidLogComponentLevels(String)
 
     public var description: String {
         switch self {
@@ -44,6 +51,17 @@ public enum ConfigurationError: Error, Equatable, CustomStringConvertible {
             "AUTH_SIGNING_KEY is not set. Generate one with `openssl rand -base64 32`."
         case .invalidSigningKey:
             "AUTH_SIGNING_KEY must be base64 of exactly 32 bytes. Generate one with `openssl rand -base64 32`."
+        case .missingEmailCodeKey:
+            "AUTH_EMAIL_CODE_KEY is not set. Generate one with `openssl rand -base64 32`."
+        case .invalidEmailCodeKey:
+            "AUTH_EMAIL_CODE_KEY must be base64 of exactly 32 bytes. Generate one with `openssl rand -base64 32`."
+        case .unknownEmailSender(let value):
+            "EMAIL_SENDER '\(value)' is not a known sender. Senders: "
+                + EmailSenderKind.allCases.map(\.rawValue).joined(separator: ", ") + "."
+        case .invalidLogComponentLevels(let entry):
+            "LOG_COMPONENT_LEVELS entry '\(entry)' must be component=level. Components: "
+                + LogComponent.allCases.map(\.rawValue).joined(separator: ", ")
+                + ". Levels: " + Logger.Level.allCases.map(\.rawValue).joined(separator: ", ") + "."
         }
     }
 }
