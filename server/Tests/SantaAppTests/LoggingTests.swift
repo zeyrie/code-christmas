@@ -72,7 +72,7 @@ struct LoggingTests {
             let routes = lines.map { $0.metadata[LogKey.route]?.description }
             // Hummingbird names requests that matched no route "NotFound".
             #expect(routes == ["/v1/groups/{groupId}", "NotFound", "/v1/health"])
-            #expect(lines.map { $0.metadata[LogKey.status]?.description } == ["501", "404", "204"])
+            #expect(lines.map { $0.metadata[LogKey.status]?.description } == ["404", "404", "204"])
             #expect(lines.allSatisfy { $0.metadata[LogKey.method]?.description == "GET" })
             #expect(lines.allSatisfy { Double($0.metadata[LogKey.durationMilliseconds]?.description ?? "") != nil })
             // The path's ID never reaches the log.

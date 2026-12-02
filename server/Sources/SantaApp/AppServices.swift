@@ -25,6 +25,13 @@ struct AppServices: Sendable {
     let emailSignIn: EmailSignIn
     let appleTokenStore: AppleTokenStore
     let providerSignIn: ProviderSignIn
+    let groupStore: GroupStore
+    let membershipStore: MembershipStore
+    let wishlistStore: WishlistStore
+    let rateLimitStore: RateLimitStore
+    let groups: GroupService
+    let members: MemberService
+    let wishlists: WishlistService
 
     /// - Parameters:
     ///   - emailSender: Overrides the sender `config.email.sender` names; tests pass one that
@@ -111,6 +118,29 @@ struct AppServices: Sendable {
             accounts: accounts,
             timeSource: timeSource,
             logger: accountsLogger
+        )
+
+        let groupsLogger = logs.logger(.groups)
+        let groupStore = GroupStore(logger: database)
+        let membershipStore = MembershipStore(logger: database)
+        let wishlistStore = WishlistStore(logger: database)
+        let rateLimitStore = RateLimitStore(logger: database)
+        let groupService = GroupService(
+            postgres: postgres, groups: groupStore, memberships: membershipStore, timeSource: timeSource,
+            logger: groupsLogger
+        )
+        self.groupStore = groupStore
+        self.membershipStore = membershipStore
+        self.wishlistStore = wishlistStore
+        self.rateLimitStore = rateLimitStore
+        self.groups = groupService
+        self.members = MemberService(
+            postgres: postgres, groupService: groupService, groups: groupStore, memberships: membershipStore,
+            rateLimits: rateLimitStore, maxMembers: config.limits.maxMembers, timeSource: timeSource, logger: groupsLogger
+        )
+        self.wishlists = WishlistService(
+            postgres: postgres, groupService: groupService, groups: groupStore, memberships: membershipStore,
+            wishlists: wishlistStore, timeSource: timeSource, logger: groupsLogger
         )
     }
 

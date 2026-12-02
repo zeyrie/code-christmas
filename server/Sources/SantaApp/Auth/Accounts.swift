@@ -130,9 +130,24 @@ struct Accounts: Sendable {
 }
 
 extension Error {
-    /// Whether a transaction failed on Postgres's unique-constraint violation.
-    var isUniqueViolation: Bool {
-        let cause = (self as? PostgresTransactionError)?.closureError as? PSQLError
-        return cause?.serverInfo?[.sqlState] == PostgresError.Code.uniqueViolation.raw
+    /// The Postgres error behind this one: itself, or what made a transaction fail.
+    private var postgresError: PSQLError? {
+        (self as? PSQLError) ?? ((self as? PostgresTransactionError)?.closureError as? PSQLError)
     }
+
+    /// Whether this is Postgres's unique-constraint violation, directly or inside a transaction.
+    var isUniqueViolation: Bool {
+        postgresError?.serverInfo?[.sqlState] == PostgresError.Code.uniqueViolation.raw
+    }
+
+    /// Whether this is a unique violation of the named constraint or index.
+    func isUniqueViolation(of constraint: String) -> Bool {
+        isUniqueViolation && postgresError?.serverInfo?[.constraintName] == constraint
+    }
+}
+
+/// Names of unique constraints and indexes that the server turns into specific errors.
+enum UniqueConstraint {
+    static let secretName = "memberships_secret_name"
+    static let inviteCode = "groups_invite_code_key"
 }

@@ -99,10 +99,10 @@ struct EmailSignIn: Sendable {
         }
     }
 
-    /// Whole seconds until the earliest start in the window ages out, at least one. A limit is
-    /// only reached when there are starts in the window, so callers always have an earliest.
-    static func retryAfter(_ earliest: Date, now: Date) -> Int {
-        let freesAt = earliest.addingTimeInterval(EmailRules.rateLimitWindow)
+    /// Whole seconds until the earliest event in a rate-limit window ages out, at least one. A
+    /// limit is only reached when there are events in the window, so callers always have one.
+    static func retryAfter(_ earliest: Date, window: TimeInterval = EmailRules.rateLimitWindow, now: Date) -> Int {
+        let freesAt = earliest.addingTimeInterval(window)
         return max(1, Int(freesAt.timeIntervalSince(now).rounded(.up)))
     }
 

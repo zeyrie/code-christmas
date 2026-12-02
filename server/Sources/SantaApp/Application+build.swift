@@ -67,7 +67,7 @@ public func buildApplication(
     try APIHandler(services: services).registerHandlers(
         on: router,
         serverURL: APIContract.baseURL,
-        middlewares: [auth]
+        middlewares: [EmptyBodyMiddleware(), auth]
     )
 
     var app = Application(

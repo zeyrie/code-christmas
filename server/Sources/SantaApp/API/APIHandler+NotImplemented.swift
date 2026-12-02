@@ -18,38 +18,6 @@ extension APIHandler {
         throw APIError.notImplemented
     }
 
-    func listGroups(_ input: Operations.ListGroups.Input) async throws -> Operations.ListGroups.Output {
-        throw APIError.notImplemented
-    }
-
-    func createGroup(_ input: Operations.CreateGroup.Input) async throws -> Operations.CreateGroup.Output {
-        throw APIError.notImplemented
-    }
-
-    func getGroup(_ input: Operations.GetGroup.Input) async throws -> Operations.GetGroup.Output {
-        throw APIError.notImplemented
-    }
-
-    func updateGroup(_ input: Operations.UpdateGroup.Input) async throws -> Operations.UpdateGroup.Output {
-        throw APIError.notImplemented
-    }
-
-    func deleteGroup(_ input: Operations.DeleteGroup.Input) async throws -> Operations.DeleteGroup.Output {
-        throw APIError.notImplemented
-    }
-
-    func rotateInviteCode(_ input: Operations.RotateInviteCode.Input) async throws -> Operations.RotateInviteCode.Output {
-        throw APIError.notImplemented
-    }
-
-    func previewInvite(_ input: Operations.PreviewInvite.Input) async throws -> Operations.PreviewInvite.Output {
-        throw APIError.notImplemented
-    }
-
-    func joinGroup(_ input: Operations.JoinGroup.Input) async throws -> Operations.JoinGroup.Output {
-        throw APIError.notImplemented
-    }
-
     func listJoinRequests(_ input: Operations.ListJoinRequests.Input) async throws -> Operations.ListJoinRequests.Output {
         throw APIError.notImplemented
     }
@@ -59,38 +27,6 @@ extension APIHandler {
     }
 
     func approveJoinRequest(_ input: Operations.ApproveJoinRequest.Input) async throws -> Operations.ApproveJoinRequest.Output {
-        throw APIError.notImplemented
-    }
-
-    func listMembers(_ input: Operations.ListMembers.Input) async throws -> Operations.ListMembers.Output {
-        throw APIError.notImplemented
-    }
-
-    func removeMember(_ input: Operations.RemoveMember.Input) async throws -> Operations.RemoveMember.Output {
-        throw APIError.notImplemented
-    }
-
-    func changeMySecretName(_ input: Operations.ChangeMySecretName.Input) async throws -> Operations.ChangeMySecretName.Output {
-        throw APIError.notImplemented
-    }
-
-    func sendWishlistReminders(_ input: Operations.SendWishlistReminders.Input) async throws -> Operations.SendWishlistReminders.Output {
-        throw APIError.notImplemented
-    }
-
-    func getMyWishlist(_ input: Operations.GetMyWishlist.Input) async throws -> Operations.GetMyWishlist.Output {
-        throw APIError.notImplemented
-    }
-
-    func addWishlistItem(_ input: Operations.AddWishlistItem.Input) async throws -> Operations.AddWishlistItem.Output {
-        throw APIError.notImplemented
-    }
-
-    func replaceWishlistItem(_ input: Operations.ReplaceWishlistItem.Input) async throws -> Operations.ReplaceWishlistItem.Output {
-        throw APIError.notImplemented
-    }
-
-    func deleteWishlistItem(_ input: Operations.DeleteWishlistItem.Input) async throws -> Operations.DeleteWishlistItem.Output {
         throw APIError.notImplemented
     }
 

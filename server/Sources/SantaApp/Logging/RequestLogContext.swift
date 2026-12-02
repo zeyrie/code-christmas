@@ -64,5 +64,9 @@ enum LogKey {
     static let retryAfter = "retry_after_s"
     static let configuration = "configuration"
     static let url = "url"
+    static let groupID = "group_id"
+    static let targetUserID = "target_user_id"
+    static let itemID = "item_id"
+    static let count = "count"
     static let providers = "providers"
 }

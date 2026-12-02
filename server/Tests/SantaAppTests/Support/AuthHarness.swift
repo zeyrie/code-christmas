@@ -155,8 +155,19 @@ extension VerifiedIdentity {
 
 extension TestResponse {
     func decode<T: Decodable>(_ type: T.Type) throws -> T {
-        try JSONDecoder().decode(type, from: Data(body.readableBytesView))
+        try Self.decoder.decode(type, from: Data(body.readableBytesView))
     }
+
+    /// Dates arrive as RFC 3339 strings (spec §10), with or without fractional seconds.
+    static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            if let date = try? Date(text, strategy: .iso8601) { return date }
+            return try Date(text, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true))
+        }
+        return decoder
+    }()
 
     /// The problem `code`, or nil if the body isn't a problem.
     var problemCode: String? {

@@ -11,6 +11,7 @@ import Hummingbird
 import Logging
 import NIOCore
 import OpenAPIRuntime
+import PostgresNIO
 
 /// Turns every error into an RFC 9457 `application/problem+json` response with a `code`.
 ///
@@ -53,6 +54,11 @@ struct ProblemMiddleware<Context: RequestContext>: RouterMiddleware {
         case let error as ServerError:
             if let underlying = error.underlyingError as? APIError {
                 return underlying
+            }
+            // A rule broken inside a database transaction: the transaction rolled back, and the
+            // rule's error is the answer. (Every route that uses the database is an API route.)
+            if let transaction = error.underlyingError as? PostgresTransactionError, transaction.closureError is APIError {
+                return transaction.closureError as! APIError
             }
             // The generated code failed to parse the request (bad JSON, missing field, wrong type,
             // unsupported content type, ...). These come back as 4xx statuses.

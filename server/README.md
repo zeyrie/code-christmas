@@ -74,7 +74,7 @@ behaviour that matters most (locks, constraints, rollback) only exists there.
 the migrations and `QueryRunner.swift`.
 
 **Logging.** Each part of the server has its own logger (`santa.server`, `http`, `auth`,
-`sessions`, `accounts`, `users`, `email`, `database`), so one part can be turned up in
+`sessions`, `accounts`, `users`, `email`, `groups`, `database`), so one part can be turned up in
 production without the rest: `LOG_COMPONENT_LEVELS=auth=debug`.
 
 | Level | Used for |
@@ -89,8 +89,8 @@ production without the rest: `LOG_COMPONENT_LEVELS=auth=debug`.
 Rules for new code:
 - Messages are fixed text in `LogMessage`; details go in metadata under `LogKey` names, so
   lines can be searched and counted.
-- Metadata holds IDs, counts, reasons and durations. Never tokens, codes, email addresses
-  or names (`LoggingTests` runs a whole session and fails if any appear).
+- Metadata holds IDs, counts, reasons and durations. Never tokens, codes, email addresses,
+  names, invite codes, secret names, group names or wishlist content (`LoggingTests` runs a whole session and fails if any appear).
 - Every line written while handling a request gets `request_id`, plus `user_id` and
   `session_id` once authenticated, automatically.
 - Each meaningful event is logged once, by the service that decides it, not by stores.

@@ -1,0 +1,167 @@
+//
+//  MemberService.swift
+//  SecretSantaServer
+//
+//  Created by Abilash S on 02/12/26.
+//
+
+import Foundation
+import Logging
+import PostgresNIO
+import SantaAPI
+
+/// The rules for joining and leaving groups (spec §5.3–5.6): invite codes, the member list,
+/// leaving and removal, and secret names.
+struct MemberService: Sendable {
+    let postgres: PostgresClient
+    let groupService: GroupService
+    let groups: GroupStore
+    let memberships: MembershipStore
+    let rateLimits: RateLimitStore
+    let maxMembers: Int
+    let timeSource: any TimeSource
+    let logger: Logger
+
+    // MARK: Invites
+
+    /// `GET /invites/{code}`: what a group is, before joining (spec §5.3).
+    ///
+    /// - Throws: `APIError(.notFound)` for an unknown code, or `.rateLimited` after
+    ///   `GroupRules.failedInviteLookups` unknown codes in an hour.
+    func preview(code typed: String, for userID: UUID) async throws -> Components.Schemas.InvitePreview {
+        let found = try await lookUp(code: typed, for: userID)
+        let isMember = try await memberships.find(groupID: found.group.id, userID: userID, on: postgres) != nil
+        return Components.Schemas.InvitePreview(
+            groupName: found.group.name,
+            organizerName: found.organizerName,
+            memberCount: found.memberCount,
+            exchangeDate: found.group.exchangeDate,
+            state: found.group.state == .open ? .open : .drawn,
+            secretNames: found.group.secretNames,
+            myStatus: isMember ? .member : .none
+        )
+    }
+
+    /// `POST /invites/{code}/join` for an open group (spec §5.3): the caller becomes a member.
+    /// Joining a drawn group creates a join request, which arrives with plan S7.
+    ///
+    /// - Throws: `APIError(.alreadyMember)`, `.groupFull` at `maxMembers`, `.validationFailed`
+    ///   for a missing or unwanted secret name, `.secretNameTaken`, or what `lookUp` throws.
+    func join(code typed: String, secretName raw: String?, userID: UUID) async throws -> Components.Schemas.Group {
+        let found = try await lookUp(code: typed, for: userID)
+        var errors = FieldErrors()
+        let secretName = GroupValidation.secretName(
+            raw, groupUsesSecretNames: found.group.secretNames, field: GroupField.secretName, into: &errors
+        )
+        try errors.check()
+
+        let groupID = found.group.id
+        let now = timeSource.now
+        do {
+            try await postgres.withTransaction(logger: logger) { connection in
+                // Locked, so concurrent joins can't overfill the group or race the organizer.
+                guard let group = try await groups.lock(id: groupID, on: connection) else { throw APIError(.notFound) }
+                guard group.state == .open else { throw APIError.notImplemented }
+                if try await memberships.find(groupID: groupID, userID: userID, on: connection) != nil {
+                    throw APIError(.alreadyMember)
+                }
+                guard try await memberships.count(groupID: groupID, on: connection) < maxMembers else {
+                    throw APIError(.groupFull)
+                }
+                try await memberships.insert(
+                    groupID: groupID, userID: userID, role: .member, secretName: secretName, joinedAt: now, on: connection
+                )
+            }
+        } catch {
+            throw Self.unwrap(error)
+        }
+        logger.info(LogMessage.memberJoined, metadata: [LogKey.groupID: .string(groupID.wire)])
+        return GroupResponses.group(try await groupService.member(of: groupID, userID: userID))
+    }
+
+    /// The group behind a typed invite code, counting unknown codes against the caller's limit.
+    private func lookUp(code typed: String, for userID: UUID) async throws -> GroupByInvite {
+        let now = timeSource.now
+        let failures = try await rateLimits.count(
+            .failedInviteLookup, key: userID.wire, since: now.addingTimeInterval(-GroupRules.inviteLookupWindow), on: postgres
+        )
+        if failures.count >= GroupRules.failedInviteLookups {
+            let retryAfter = EmailSignIn.retryAfter(failures.earliest!, window: GroupRules.inviteLookupWindow, now: now)
+            logger.notice(LogMessage.inviteLookupRateLimited, metadata: [LogKey.retryAfter: "\(retryAfter)"])
+            throw APIError(.rateLimited, retryAfter: retryAfter)
+        }
+        guard let code = InviteCode.normalize(typed), let found = try await groups.find(inviteCode: code, on: postgres) else {
+            try await rateLimits.record(.failedInviteLookup, key: userID.wire, at: now, on: postgres)
+            logger.info(LogMessage.inviteLookupFailed)
+            throw APIError(.notFound)
+        }
+        return found
+    }
+
+    // MARK: Members
+
+    /// `GET /groups/{id}/members` (spec §5.3, §5.6).
+    func list(_ groupID: UUID, for userID: UUID) async throws -> Components.Schemas.MemberList {
+        let view = try await groupService.member(of: groupID, userID: userID)
+        return GroupResponses.members(
+            try await memberships.list(groupID: groupID, on: postgres), secretNames: view.group.secretNames
+        )
+    }
+
+    /// `DELETE /groups/{id}/members/{userId}` (spec §5.5): a member leaves, or the organizer
+    /// removes someone. The organizer can't leave. Their wishlist goes with them. Leaving a
+    /// drawn group repairs the draw, which arrives with plan S7.
+    ///
+    /// - Throws: `APIError(.organizerCannotLeave)`, `.forbidden` when a member tries to remove
+    ///   someone else, or `.notFound` when the target isn't a member.
+    func remove(_ targetID: UUID, from groupID: UUID, by userID: UUID) async throws {
+        let view = try await groupService.member(of: groupID, userID: userID)
+        let leaving = targetID == userID
+        if leaving {
+            guard view.myRole != .organizer else { throw APIError(.organizerCannotLeave) }
+        } else {
+            guard view.myRole == .organizer else { throw APIError(.forbidden) }
+        }
+        try await postgres.withTransaction(logger: logger) { connection in
+            guard let group = try await groups.lock(id: groupID, on: connection) else { throw APIError(.notFound) }
+            guard group.state == .open else { throw APIError.notImplemented }
+            guard try await memberships.find(groupID: groupID, userID: targetID, on: connection) != nil else {
+                throw APIError(.notFound)
+            }
+            try await memberships.delete(groupID: groupID, userID: targetID, on: connection)
+        }
+        logger.info(leaving ? LogMessage.memberLeft : LogMessage.memberRemoved, metadata: [
+            LogKey.groupID: .string(groupID.wire), LogKey.targetUserID: .string(targetID.wire),
+        ])
+    }
+
+    // MARK: Secret names
+
+    /// `PUT /groups/{id}/secret-name` (spec §5.6): only in secret-names groups, only until the draw.
+    ///
+    /// - Throws: `APIError(.validationFailed)` in a plain group or for a bad name,
+    ///   `.groupNotOpen` after the draw, or `.secretNameTaken`.
+    func setSecretName(_ raw: String, in groupID: UUID, for userID: UUID) async throws -> Components.Schemas.Group {
+        let view = try await groupService.member(of: groupID, userID: userID)
+        var errors = FieldErrors()
+        let name = GroupValidation.secretName(
+            raw, groupUsesSecretNames: view.group.secretNames, field: GroupField.secretName, into: &errors
+        )
+        try errors.check()
+        guard view.group.state == .open else { throw APIError(.groupNotOpen) }
+        do {
+            try await memberships.setSecretName(groupID: groupID, userID: userID, to: name!, on: postgres)
+        } catch {
+            throw Self.unwrap(error)
+        }
+        // The name itself is never logged: it's the one thing that must stay unlinkable (spec §5.6).
+        logger.info(LogMessage.secretNameChanged, metadata: [LogKey.groupID: .string(groupID.wire)])
+        return GroupResponses.group(try await groupService.member(of: groupID, userID: userID))
+    }
+
+    /// The API error for a failed write: a taken secret name becomes `secret_name_taken`.
+    static func unwrap(_ error: any Error) -> any Error {
+        if error.isUniqueViolation(of: UniqueConstraint.secretName) { return APIError(.secretNameTaken) }
+        return error
+    }
+}

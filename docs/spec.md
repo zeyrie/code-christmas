@@ -278,7 +278,7 @@ forwards it to them.
 ```
 Group        id, name, description?, budgetAmountMinor?, currency?, exchangeDate,
              secretNames(bool), state(open|drawn), organizerId, inviteCode,
-             createdAt, drawnAt?
+             createdAt, drawnAt?, lastReminderAt?
 Membership   groupId, userId, role(organizer|member), secretName?, joinedAt
              PK(groupId, userId)
              UNIQUE(groupId, lower(secretName))   -- set only in secret-names groups
@@ -289,7 +289,9 @@ JoinRequest  groupId, userId, secretName?, createdAt
 Exclusion    groupId, userLow, userHigh            -- stored ordered, symmetric
              PK(groupId, userLow, userHigh)
 WishlistItem id, groupId, userId, title, url?, note?, createdAt, updatedAt
-             -- one wishlist per user per group; listed by createdAt
+             -- one wishlist per user per group; listed by createdAt; belongs to the
+             -- membership, so leaving the group deletes it
+RateLimitEvent scope, key, at   -- counted per scope and key over a window (§5.3)
 ```
 
 ### 5.2 States
@@ -322,7 +324,7 @@ apps show groups whose exchange date has passed under "Past".
 - Name 1–80 characters; description ≤ 1000 characters.
 - Budget is optional and **informational only**: the server checks its format and never
   enforces it. `budgetAmountMinor` is an integer in minor units (cents), and `currency`
-  is an ISO 4217 code. Both are present or both are absent. A single amount, not a range.
+  is an ISO 4217 code, checked against the real list (so `XYZ` is refused). Both are present or both are absent. A single amount, not a range.
 - Exchange date is required and is a calendar date with no timezone. A date that is
   sent, on create or edit, can't be in the past. To allow for time zones, "the past"
   means before *yesterday* in UTC. A date that isn't sent isn't checked, so a group whose
@@ -342,8 +344,10 @@ apps show groups whose exchange date has passed under "Past".
   request can never push a group over the limit. To make room, the organizer declines a
   request or removes a member.
 - Invite code: 8 characters from Crockford base32 (no I, L, O, U), about 40 bits. Every
-  member can see and share it; only the organizer can rotate it. Codes are entered
-  case-insensitively.
+  member can see and share it; only the organizer can rotate it. Codes are read the way
+  people type them: any case, hyphens and spaces ignored, and I or L read as 1 and O as 0,
+  as Crockford's decoding does.
+- Name and description are trimmed; a blank description means none.
 - Invite link: `https://<domain>/join/<code>` (Universal Link / App Link).
 - Joining requires being signed in, and is rate-limited (10 failed code lookups / hour / user).
 - There are no personal invitations. Anyone with the code can join, and people who are
@@ -362,7 +366,9 @@ apps show groups whose exchange date has passed under "Past".
   it would reveal who the giftee is (§5.6). In both kinds of group, the organizer can send
   a reminder to everyone without a wishlist (`POST /groups/{id}/wishlist-reminders`),
   without seeing who they are, or even how many. At most once per 24 hours per group (`429`).
-- **Member list:** sorted by display name, with no join times (§5.6).
+- **Member list:** sorted by display name ignoring case, then by user ID so the order is
+  stable, with no join times (§5.6). (A user ID shows when the *account* was created, not
+  when the person joined.)
 - Exclusions: at most `maxExclusions` pairs per group (configuration, default 100;
   `400 validation_failed` above it).
 - Exclusions are managed and seen only by the organizer. Both IDs must be current
@@ -422,7 +428,10 @@ at the exchange.
 
 **Setting it up**
 - The organizer turns on `secretNames` when creating the group. It can only be changed
-  while the organizer is the only member (`409 setting_locked` after that).
+  while the organizer is the only member (`409 setting_locked` after that). Turning it off
+  removes the organizer's secret name; turning it on later leaves them without one until
+  they choose it with `PUT /groups/{id}/secret-name`. The draw (§6) refuses a
+  secret-names group in which any member has no secret name.
 - Each member picks a secret name for that group: the organizer when creating it, others
   when joining or requesting to join. The invite preview tells the app whether to ask.
   The apps offer random festive suggestions, generated on the phone.
@@ -577,7 +586,7 @@ would keep its key on the same machine as the data, so it would add little.
 | Backups | Daily `pg_dump`, encrypted with `age` before leaving the host, stored off-site, with tested restores. |
 | Access control | Every query is scoped to the caller's memberships. Assignment reads are limited to `giverId = caller`. Wishlist reads are limited to the owner and the owner's Santa. |
 | Pair secrecy | No endpoint returns another member's assignment or Santa. The organizer has no special view. |
-| Logging | Structured logs per component (`server`, `http`, `auth`, `sessions`, `accounts`, `users`, `email`, `database`), each with its own level (`LOG_LEVEL`, `LOG_COMPONENT_LEVELS`), as text or JSON lines (`LOG_FORMAT`). Every line written during a request carries its request ID, and once authenticated the user and session IDs. One access line per request with the route **template** (never the path, which carries invite codes and IDs), status and duration. Never logged: assignment pairs, tokens, codes, email addresses, names. The only exception is `EMAIL_SENDER=log` in local work (§4.4). |
+| Logging | Structured logs per component (`server`, `http`, `auth`, `sessions`, `accounts`, `users`, `email`, `groups`, `database`), each with its own level (`LOG_LEVEL`, `LOG_COMPONENT_LEVELS`), as text or JSON lines (`LOG_FORMAT`). Every line written during a request carries its request ID, and once authenticated the user and session IDs. One access line per request with the route **template** (never the path, which carries invite codes and IDs), status and duration. Never logged: assignment pairs, tokens, codes, email addresses, names, invite codes, secret names, group names, wishlist content. The only exception is `EMAIL_SENDER=log` in local work (§4.4). |
 | Push | Never names a giftee. |
 | Secrets | Read from environment / systemd credentials: access-token signing key (Ed25519), email-code HMAC key, Apple `.p8`, APNs key, FCM service account, email API key. |
 | Rate limiting | Auth and join limits as specified. Generic 600 requests / 10 min / user elsewhere. |
