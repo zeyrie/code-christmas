@@ -167,6 +167,8 @@ extension AppConfig {
     /// (the server only gets this far when both are valid).
     func loggableSummary(_ logs: Logs) -> Logger.Metadata {
         [
+            "version": .string(build.version),
+            "revision": .string(build.revision),
             "http": "\(http.host):\(http.port)",
             "postgres": "\(postgres.username)@\(postgres.host):\(postgres.port)/\(postgres.database)",
             "auth_issuer": .string(auth.issuer),

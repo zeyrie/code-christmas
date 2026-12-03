@@ -16,6 +16,15 @@ import SMTPClient
 /// from `POSTGRES_HOST`, `limits.maxMembers` from `LIMITS_MAX_MEMBERS`, and so on.
 /// Key names are in `Key`, and defaults for local development are in `Default`.
 public struct AppConfig: Sendable {
+    /// Which build this is: set by the image (`SANTA_VERSION`, `SANTA_REVISION`), not by
+    /// operators.
+    public struct Build: Sendable {
+        /// The release version, such as `0.1.0-beta.1`, or `dev`.
+        public var version: String
+        /// The git commit the image was built from.
+        public var revision: String
+    }
+
     public struct HTTP: Sendable {
         public var host: String
         public var port: Int
@@ -241,6 +250,12 @@ public struct AppConfig: Sendable {
             static let requestsPerUser: ConfigKey = "requestsPerUser"
         }
 
+        enum Build {
+            static let scope: ConfigKey = "santa"
+            static let version: ConfigKey = "version"
+            static let revision: ConfigKey = "revision"
+        }
+
         enum Links {
             static let scope: ConfigKey = "links"
             static let iosAppIDs: ConfigKey = "iosAppIds"
@@ -306,8 +321,14 @@ public struct AppConfig: Sendable {
             static let level = Logger.Level.info
             static let format = LogFormat.text
         }
+
+        enum Build {
+            static let version = "dev"
+            static let revision = "unknown"
+        }
     }
 
+    public var build: Build
     public var http: HTTP
     public var postgres: Postgres
     public var auth: Auth
@@ -329,6 +350,11 @@ public struct AppConfig: Sendable {
     public var logComponentLevels: String?
 
     public init(reader: ConfigReader) {
+        let build = reader.scoped(to: Key.Build.scope)
+        self.build = Build(
+            version: build.string(forKey: Key.Build.version, default: Default.Build.version),
+            revision: build.string(forKey: Key.Build.revision, default: Default.Build.revision)
+        )
         let http = reader.scoped(to: Key.HTTP.scope)
         self.http = HTTP(
             host: http.string(forKey: Key.HTTP.host, default: Default.HTTP.host),

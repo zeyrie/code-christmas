@@ -4,19 +4,39 @@ The server runs as a container on a Dokploy machine, behind Dokploy's Traefik, w
 as a Dokploy database next to it (spec §11). Images are built on a Mac, never on servers, and
 there is no CI.
 
-## Building and shipping an image
+## Versions
+
+Releases are git tags `server-v<semver>` on `development`, and images are named after them:
+
+| Build | Image tags | Where it runs |
+|---|---|---|
+| A tagged commit | `0.1.0-beta.1` and the short commit (`4e3f296`) | the sandbox first, then production |
+| Commits after a tag | `0.1.0-beta.1-3-g4e3f296` (`git describe`: three commits later) | the sandbox only |
+| Uncommitted changes | `…-dirty` | the Mac only; never pushed |
+
+Pre-releases are numbered (`-beta.1`, `-beta.2`, …) so they sort; a plain `0.1.0` is newer than
+all of them. The image carries the version in its OCI labels and as `SANTA_VERSION`, the server
+logs it at startup, and `/v1/health` returns it as `Santa-Version`, so
+`curl -sI https://santa.zeyrie.com/v1/health` says what production runs.
+
+To release: merge into `development`, tag, build and push from the tag, deploy to the sandbox,
+run `e2e/run.sh`, then set production's image to the version.
 
 ```sh
-scripts/db.sh start                                                # the smoke test uses it
-scripts/build-image.sh registry.zeyrie.link/santa-server:$(git rev-parse --short HEAD)
-container image push registry.zeyrie.link/santa-server:<sha>
+git checkout development && git pull
+git tag -a server-v0.1.0-beta.2 -m "Secret Santa server 0.1.0-beta.2" && git push origin server-v0.1.0-beta.2
+scripts/db.sh start                                  # the smoke test uses it
+scripts/build-image.sh --push
 ```
+
+## Building and shipping an image
 
 `build-image.sh` cross-compiles static binaries for x86-64 and arm64 (Swift Static Linux SDK,
 swift.org toolchain via `swiftly`), strips them, packs them into one multi-architecture Alpine
-image, and **starts each architecture against the local Postgres, requiring `/v1/health`**. An
-image that can't start never leaves the Mac. Each machine pulls its own architecture: the
-sandbox's is x86-64, debian-prod's arm64.
+image, and **starts each architecture against the local Postgres, requiring `/v1/health` to
+answer with the image's version**. An image that can't start never leaves the Mac. With
+`--push` it then pushes every tag, and stops on any failure. Each machine pulls its own
+architecture: the sandbox's is x86-64, debian-prod's arm64.
 
 Then, in Dokploy, set the app's image to the new tag and deploy. **Wait for the deployment to
 finish and check the running container's image**: Docker Swarm quietly rolls back to the old

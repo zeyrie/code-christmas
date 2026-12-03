@@ -787,6 +787,9 @@ never looks the code up, so it says nothing about the group).
   and pulled by Dokploy; nothing is compiled on servers, and there is no CI. The runbook is
   `server/deploy/README.md`. The image holds x86-64 and arm64 builds (the sandbox is x86-64,
   production arm64).
+- **Versions:** releases are git tags `server-v<semver>`, starting at `0.1.0-beta.1` while
+  the server is in beta testing. Images are tagged with the version; production runs only
+  tagged releases. `/v1/health` returns the version in `Santa-Version`.
 - **Failure:** the HTTP server, the database client and the background jobs run as one
   service group; if any of them fails, the server logs "Server stopped by an error" with the
   error and exits with status 1, and the orchestrator (Docker Swarm under Dokploy) starts it

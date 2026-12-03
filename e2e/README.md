@@ -49,5 +49,5 @@ Dokploy project `secret-santa-sandbox` on `zeyrie-vks4`:
 | Mailpit | `https://santa-mail.zeyrie.top` | web UI and API behind basic auth; SMTP only inside the project |
 | Postgres 18 (×2) | none | one per server |
 
-Deploying a new build: `server/scripts/build-image.sh registry.zeyrie.link/santa-server:<sha>`,
-push it, set the image tag on both apps, and redeploy.
+Deploying a new build: `server/scripts/build-image.sh --push` (images are named after the
+version; see `server/deploy/README.md`), set the image tag on both apps, and redeploy.

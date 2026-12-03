@@ -50,6 +50,14 @@ paths:
       responses:
         "204":
           description: Server is up.
+          headers:
+            Santa-Version:
+              description: |
+                The server's version (`0.1.0-beta.1`, say), or `dev` for a build that isn't a
+                release image.
+              required: true
+              schema:
+                type: string
 
   # ---------------------------------------------------------------- Auth
   /auth/apple:

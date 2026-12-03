@@ -15,6 +15,6 @@ struct APIHandler: APIProtocol {
     let services: AppServices
 
     func getHealth(_ input: Operations.GetHealth.Input) async throws -> Operations.GetHealth.Output {
-        .noContent
+        .noContent(.init(headers: .init(santaVersion: services.config.build.version)))
     }
 }

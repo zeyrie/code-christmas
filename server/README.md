@@ -156,6 +156,7 @@ Read from environment variables. Defaults suit local development.
 | `LIMITS_FAILED_INVITE_LOOKUPS` | `10`: unknown invite codes per user per hour (spec §5.3) |
 | `LOG_LEVEL` | `info`: the level for every component without its own |
 | `LOG_COMPONENT_LEVELS` | none. Per-component levels, such as `auth=debug,database=warning`. An unknown component or level stops the server. |
+| `SANTA_VERSION` / `SANTA_REVISION` | `dev` / `unknown`. Set by the image, from the git tag and commit; not for operators. `/v1/health` returns the version as `Santa-Version`. |
 | `LOG_FORMAT` | `text`; `json` writes one JSON object per line for log collectors |
 
 Errors are returned as RFC 9457 `application/problem+json`, with a `code` from spec §10.
