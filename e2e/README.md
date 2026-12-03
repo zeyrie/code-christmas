@@ -14,6 +14,7 @@ its API, as a person would read them; the server has nothing test-only.
 | `requests.hurl` | After the draw: join requests, approval by insert or redraw (and when impossible), decline, leaving with repair, the 3-member minimum, reset converting requests |
 | `account.hurl` | Deleting an account: ownership moves to the first to join, a sole member's group goes, a drawn group is repaired or reopens below three, the account stops working at once |
 | `devices.hurl` | Registering a session's push token, replacing it, validation, and its ending with the session |
+| `web.hurl` | Security headers, the invite page, the app-link files |
 | `limits.hurl` | Sign-in starts per address, unknown invite codes per user |
 | `errors.hurl` | The problem format, unreadable and oversized bodies, wrong methods, `HEAD` |
 | `proxy.hurl` | A forged `X-Forwarded-For` can't dodge the per-client limit (against the proxy-check server) |

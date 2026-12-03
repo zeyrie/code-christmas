@@ -61,6 +61,7 @@ struct AuthMiddleware: ServerMiddleware {
     let tokens: AccessTokens
     let sessions: Sessions
     let currentTermsVersion: Int
+    let rateLimiter: RequestRateLimiter
     let logger: Logger
 
     /// Why a protected request got no further than the gate, for the log.
@@ -83,6 +84,10 @@ struct AuthMiddleware: ServerMiddleware {
             throw APIError(.unauthenticated)
         }
         let caller = try await sessions.authenticate(try await tokens.verify(token))
+        if let retryAfter = rateLimiter.admit(caller.user.id) {
+            logger.notice(LogMessage.requestRateLimited, metadata: [LogKey.userID: .string(caller.user.id.wire), LogKey.retryAfter: "\(retryAfter)"])
+            throw APIError(.rateLimited, retryAfter: retryAfter)
+        }
         if policy == .onboarded, caller.user.needsOnboarding(currentTermsVersion: currentTermsVersion) {
             logger.debug(LogMessage.onboardingRequired, metadata: [LogKey.userID: .string(caller.user.id.wire)])
             throw APIError(.onboardingRequired)

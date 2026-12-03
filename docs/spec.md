@@ -597,15 +597,15 @@ would keep its key on the same machine as the data, so it would add little.
 
 | Control | Detail |
 |---|---|
-| Transport | HTTPS only, **TLS 1.3 only**, with HTTP/2 and HTTP/3 to clients (Caddy, automatic certificates). HSTS. Caddy talks to the server over localhost. |
-| Database | Postgres reachable only on localhost or a private network. Disk encryption where the VPS offers it. |
-| Backups | Daily `pg_dump`, encrypted with `age` before leaving the host, stored off-site, with tested restores. |
+| Transport | HTTPS only, **TLS 1.3 only**, with HTTP/2 and HTTP/3 to clients (Traefik on the Dokploy machine, automatic Let's Encrypt certificates). Traefik reaches the server over Dokploy's private network. Every response carries HSTS (one year), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a CSP that loads nothing; pages set their own stricter policy. |
+| Database | Postgres reachable only on Dokploy's private network (no published port). Disk encryption where the machine offers it. |
+| Backups | Daily Postgres backups by Dokploy to an off-site S3 bucket, with tested restores (the deploy runbook). The dumps are protected by the bucket's own encryption and access control rather than encrypted by us. |
 | Access control | Every query is scoped to the caller's memberships. Assignment reads are limited to `giverId = caller`. Wishlist reads are limited to the owner and the owner's Santa. |
 | Pair secrecy | No endpoint returns another member's assignment or Santa. The organizer has no special view. |
 | Logging | Structured logs per component (`server`, `http`, `auth`, `sessions`, `accounts`, `users`, `email`, `groups`, `notifications`, `database`), each with its own level (`LOG_LEVEL`, `LOG_COMPONENT_LEVELS`), as text or JSON lines (`LOG_FORMAT`). Every line written during a request carries its request ID, and once authenticated the user and session IDs. One access line per request with the route **template** (never the path, which carries invite codes and IDs), status and duration. Never logged: assignment pairs, tokens, codes, email addresses, names, invite codes, secret names, group names, wishlist content. The only exception is `EMAIL_SENDER=log` in local work (§4.4). |
 | Push | Never names a giftee. |
-| Secrets | Read from environment / systemd credentials: access-token signing key (Ed25519), email-code HMAC key, Apple `.p8`, APNs key, FCM service account, email API key. |
-| Rate limiting | Auth and join limits as specified. Generic 600 requests / 10 min / user elsewhere. |
+| Secrets | Read from the environment (Dokploy's encrypted environment settings): access-token signing key (Ed25519), email-code HMAC key, Apple `.p8`, APNs key, FCM service account, email API key. |
+| Rate limiting | Auth and join limits as specified. Generic 600 requests / 10 min / signed-in user across the API (`LIMITS_REQUESTS_PER_USER`), counted in memory per server instance from the user's first request in the window, `429 rate_limited` with `Retry-After` past it. |
 | Tests | Access-control tests proving that no member, organizer included, can read another member's assignment, Santa, or wishlist (other than their own giftee's); and that no response links a secret name to a real name or user ID (§5.6). |
 
 ---
@@ -764,23 +764,30 @@ requests never wait on APNs, FCM, or email.
 | DELETE | `/groups/{groupId}/draw` | organizer | Reset the draw |
 | GET | `/groups/{groupId}/assignment` | member | My giftee and their wishlist |
 
-Web routes served by the server, outside the API: `/.well-known/apple-app-site-association`,
-`/.well-known/assetlinks.json`, `/auth/email` (magic link landing page), and
-`/join/{code}` (invite landing page with store links).
+Web routes served by the server, outside the API: `/.well-known/apple-app-site-association`
+and `/.well-known/assetlinks.json` (each served once its apps are configured with `LINKS_*`,
+404 until then; both cover `/auth/email` and `/join/*`), `/auth/email` (magic link landing
+page), and `/join/{code}` (invite landing page with store links and the code as typed; it
+never looks the code up, so it says nothing about the group).
 
 ---
 
 ## 11. Operations
 
-- **Host:** a Linux VPS running the Hummingbird binary under systemd, Caddy in front,
-  and Postgres 18 on the same host for v1. (Postgres 19.0 was released in November 2026;
-  whether to move to it is decided at deployment, S10.)
+- **Host:** a Dokploy machine running the server as a container, Traefik in front, and
+  Postgres 18 as a Dokploy database on the same machine for v1 (decided at S10; Postgres 19
+  later, when there's a reason). The image is a static Linux binary on Alpine, cross-compiled
+  and smoke-tested on a Mac (`server/scripts/build-image.sh`), pushed to the private registry,
+  and pulled by Dokploy; nothing is compiled on servers, and there is no CI. The runbook is
+  `server/deploy/README.md`.
 - **Zoho Catalyst:** still to be evaluated. It is only viable if it can run a Swift
   binary or container *and* provide Postgres (its native Data Store is not Postgres).
 - **Email:** a transactional email provider reached over SMTP submission (STARTTLS or
   TLS, with a login), with SPF, DKIM, and DMARC set up on the domain.
 - **Push:** APNs token-based auth (`.p8`), and FCM HTTP v1 with a service account.
-- **Environments:** local (Postgres in Apple `container`) and production. Add staging when it's needed.
+- **Environments:** local (Postgres in Apple `container`), the sandbox (Dokploy project
+  `secret-santa-sandbox`, with Mailpit as the mailbox, for the end-to-end suite), and
+  production.
 
 ---
 
@@ -790,6 +797,10 @@ emails are written to the server log instead of being sent.
 - [ ] App name and domain (needed for Universal Links, App Links, and email).
 - [ ] Support email address.
 - [ ] Terms of service and privacy policy text (the terms version feeds §3.2).
-- [ ] Decide whether Zoho Catalyst is viable (§11).
+- [x] Hosting: Dokploy with Traefik, Postgres 18, Dokploy backups (§8, §11). Zoho Catalyst
+  isn't pursued.
+- [ ] The production machine, and its bucket for backups.
 - [ ] Email provider account.
 - [ ] Apple and Google credentials (bundle ID, Services key, OAuth client IDs, APNs key, FCM project).
+- [ ] The apps' link settings: iOS app IDs, Android package and signing-certificate fingerprints,
+  store links (`LINKS_*`).

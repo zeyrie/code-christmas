@@ -130,6 +130,21 @@ public struct AppConfig: Sendable {
         public var emailStartsPerClient: Int
         /// Unknown invite codes per user per hour (spec §5.3).
         public var failedInviteLookups: Int
+        /// Requests per signed-in user per 10 minutes, across the API (spec §8).
+        public var requestsPerUser: Int
+    }
+
+    /// What lets links open the apps (spec §10): Universal Links and App Links, and the store
+    /// links on the invite page. Each part is served only once it's set.
+    public struct Links: Sendable {
+        /// `TEAMID.bundle.id` of each iOS app, for `apple-app-site-association`.
+        public var iosAppIDs: [String]
+        /// The Android app's package, for `assetlinks.json`, with its signing certificates'
+        /// SHA-256 fingerprints.
+        public var androidPackage: String?
+        public var androidCertFingerprints: [String]
+        public var appStoreURL: String?
+        public var playStoreURL: String?
     }
 
     /// Configuration key names. Scopes are joined with their keys, so `Key.HTTP.scope` +
@@ -212,6 +227,16 @@ public struct AppConfig: Sendable {
             static let emailStartsPerAddress: ConfigKey = "emailStartsPerAddress"
             static let emailStartsPerClient: ConfigKey = "emailStartsPerClient"
             static let failedInviteLookups: ConfigKey = "failedInviteLookups"
+            static let requestsPerUser: ConfigKey = "requestsPerUser"
+        }
+
+        enum Links {
+            static let scope: ConfigKey = "links"
+            static let iosAppIDs: ConfigKey = "iosAppIds"
+            static let androidPackage: ConfigKey = "androidPackage"
+            static let androidCertFingerprints: ConfigKey = "androidCertFingerprints"
+            static let appStoreURL: ConfigKey = "appStoreUrl"
+            static let playStoreURL: ConfigKey = "playStoreUrl"
         }
 
         enum Log {
@@ -281,6 +306,7 @@ public struct AppConfig: Sendable {
     public var apple: Apple
     public var terms: Terms
     public var limits: Limits
+    public var links: Links
     /// The level for every log component without its own (`LOG_LEVEL`). An unknown value
     /// falls back to `info`.
     public var logLevel: Logger.Level
@@ -361,7 +387,17 @@ public struct AppConfig: Sendable {
             maxExclusions: limits.int(forKey: Key.Limits.maxExclusions, default: Default.Limits.maxExclusions),
             emailStartsPerAddress: limits.int(forKey: Key.Limits.emailStartsPerAddress, default: EmailRules.startsPerEmail),
             emailStartsPerClient: limits.int(forKey: Key.Limits.emailStartsPerClient, default: EmailRules.startsPerClient),
-            failedInviteLookups: limits.int(forKey: Key.Limits.failedInviteLookups, default: GroupRules.failedInviteLookups)
+            failedInviteLookups: limits.int(forKey: Key.Limits.failedInviteLookups, default: GroupRules.failedInviteLookups),
+            requestsPerUser: limits.int(forKey: Key.Limits.requestsPerUser, default: AuthRules.requestsPerUser)
+        )
+
+        let links = reader.scoped(to: Key.Links.scope)
+        self.links = Links(
+            iosAppIDs: links.stringArray(forKey: Key.Links.iosAppIDs, default: []),
+            androidPackage: links.string(forKey: Key.Links.androidPackage),
+            androidCertFingerprints: links.stringArray(forKey: Key.Links.androidCertFingerprints, default: []),
+            appStoreURL: links.string(forKey: Key.Links.appStoreURL),
+            playStoreURL: links.string(forKey: Key.Links.playStoreURL)
         )
 
         let log = reader.scoped(to: Key.Log.scope)

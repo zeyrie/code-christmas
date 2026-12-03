@@ -9,6 +9,11 @@ import Foundation
 
 /// Fixed rules for server tokens (spec §4.1). These are part of the spec, not configuration.
 enum AuthRules {
+    /// The general limit on a signed-in user's requests (spec §8): this many per window. The
+    /// default of `AppConfig.Limits.requestsPerUser`.
+    static let requestsPerUser = 600
+    static let requestWindow: TimeInterval = 10 * 60
+
     /// Access tokens expire this long after they're issued.
     static let accessTokenLifetime: TimeInterval = 15 * 60
     /// A refresh token expires this long after it was last used (sliding, no absolute cap).

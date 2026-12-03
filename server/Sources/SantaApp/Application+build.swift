@@ -96,17 +96,28 @@ func buildApplication(
     let router = Router(context: AppRequestContext.self)
     // Outermost, so the access line sees the final status and every line has the request ID.
     router.add(middleware: RequestLoggingMiddleware(logger: httpLogger))
+    // Outside the problem middleware, so error responses carry them too.
+    router.add(middleware: SecurityHeadersMiddleware())
     router.add(middleware: ProblemMiddleware(logger: httpLogger))
     router.add(middleware: RequestBodyLimitMiddleware())
     router.add(middleware: ClientAddressMiddleware(trustedProxies: config.http.trustedProxies))
 
-    // Outside the API: the page magic links open in a browser (spec §4.4).
+    // Outside the API (spec §10): the pages magic links and invites open in a browser, and the
+    // files that let those links open the apps.
     router.get(.init(EmailRules.landingPath)) { _, _ in LandingPage.response() }
+    let invitePage = InvitePage(appStoreURL: config.links.appStoreURL, playStoreURL: config.links.playStoreURL)
+    router.get(.init(InvitePage.path)) { _, context in
+        invitePage.response(code: context.parameters.get(InvitePage.codeParameter) ?? "")
+    }
+    let appLinks = try AppLinks(config.links)
+    router.get(.init(AppLinks.appleAssociationPath)) { _, _ in AppLinks.response(appLinks.appleAssociation) }
+    router.get(.init(AppLinks.androidAssociationPath)) { _, _ in AppLinks.response(appLinks.androidAssociation) }
 
     let auth = AuthMiddleware(
         tokens: services.tokens,
         sessions: services.sessions,
         currentTermsVersion: config.terms.currentVersion,
+        rateLimiter: RequestRateLimiter(limit: config.limits.requestsPerUser, timeSource: timeSource),
         logger: logs.logger(.auth)
     )
     try APIHandler(services: services).registerHandlers(

@@ -136,6 +136,10 @@ Read from environment variables. Defaults suit local development.
 | `PUSH_APNS_TEAM_ID` / `PUSH_APNS_KEY_ID` / `PUSH_APNS_PRIVATE_KEY` / `PUSH_APNS_TOPIC` | none: all four turn on APNs (the `.p8` key's PEM, newlines may be `\n`; the topic is the iOS bundle ID). Partly set stops the server. |
 | `PUSH_APNS_ENVIRONMENT` | `production`, or `sandbox` for development builds |
 | `PUSH_FCM_SERVICE_ACCOUNT` | none: the Firebase service account key file's JSON turns on FCM. Without APNs or FCM, notifications are logged. |
+| `LIMITS_REQUESTS_PER_USER` | `600`: requests per signed-in user per 10 minutes (spec §8), counted per instance |
+| `LINKS_IOS_APP_IDS` | none: `TEAMID.bundle.id` of each iOS app; serves `apple-app-site-association` |
+| `LINKS_ANDROID_PACKAGE` / `LINKS_ANDROID_CERT_FINGERPRINTS` | none: both serve `assetlinks.json` (fingerprints are the signing certificates' SHA-256, comma-separated). One without the other stops the server. |
+| `LINKS_APP_STORE_URL` / `LINKS_PLAY_STORE_URL` | none: store links on the invite page |
 | `SMTP_HOST` | none; required for `smtp` |
 | `SMTP_SECURITY` | `starttls` (required upgrade, port 587), `tls` (implicit, 465), or `none` (test mailboxes such as Mailpit only; the server warns at startup) |
 | `SMTP_PORT` | the usual port for `SMTP_SECURITY` |

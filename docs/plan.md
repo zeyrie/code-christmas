@@ -171,8 +171,11 @@ only a stored token, the 409 when there's neither (with nothing deleted), and an
 ## S10: Test deployment
 **Goal:** the server running on a test machine, reachable by the apps.
 - Decide the deferred items (spec §12): name, domain, support email, email provider, Catalyst vs VPS.
-- Caddy (TLS 1.3 only, HTTP/2 and HTTP/3), systemd unit, Postgres (18, or 19 if ready),
-  encrypted off-site backups (§8).
+- Dokploy and Traefik (TLS 1.3 only, HTTP/2 and HTTP/3) instead of Caddy and systemd;
+  Postgres 18; Dokploy's daily backups to an off-site bucket, with a tested restore (§8).
+  Images built and smoke-tested locally, pushed to the registry; no CI.
+- Spec items still missing at S10: the general request limit (§8), security headers, the
+  app-link files and invite page (§10).
 - `apple-app-site-association` and `assetlinks.json`; real Apple, Google, APNs, FCM, and email credentials.
 
 **Done when:** a phone can sign in, and complete a draw against the test server.

@@ -108,6 +108,8 @@ enum LogMessage {
     static let joinRequested: Logger.Message = "Join request created"
     static let joinRequestDeclined: Logger.Message = "Join request declined"
     static let joinRequestApproved: Logger.Message = "Join request approved"
+    static let requestRateLimited: Logger.Message = "Too many requests from one user"
+
     // account deletion
     static let accountDeleted: Logger.Message = "Account deleted"
     static let appleRevoked: Logger.Message = "Apple link revoked"

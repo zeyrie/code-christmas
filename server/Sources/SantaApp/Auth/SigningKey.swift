@@ -53,6 +53,8 @@ public enum ConfigurationError: Error, Equatable, CustomStringConvertible {
     /// The `PUSH_APNS_ENVIRONMENT` value that isn't one.
     case invalidAPNsEnvironment(String)
     case invalidFCMServiceAccount
+    /// Only one of `LINKS_ANDROID_PACKAGE` and `LINKS_ANDROID_CERT_FINGERPRINTS` is set.
+    case incompleteAndroidLinks
     case missingSMTPHost
     /// The `SMTP_SECURITY` value that isn't one.
     case invalidSMTPSecurity(String)
@@ -86,6 +88,8 @@ public enum ConfigurationError: Error, Equatable, CustomStringConvertible {
         case .invalidAPNsEnvironment(let value):
             "PUSH_APNS_ENVIRONMENT '\(value)' is not one of: "
                 + APNsConfiguration.Environment.allCases.map(\.rawValue).joined(separator: ", ") + "."
+        case .incompleteAndroidLinks:
+            "Set both LINKS_ANDROID_PACKAGE and LINKS_ANDROID_CERT_FINGERPRINTS for App Links, or neither."
         case .invalidFCMServiceAccount:
             "PUSH_FCM_SERVICE_ACCOUNT must be the JSON of a Firebase service account key file."
         case .missingSMTPHost:
