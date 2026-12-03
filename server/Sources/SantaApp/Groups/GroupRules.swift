@@ -13,6 +13,9 @@ enum GroupRules {
     static let nameLengths = 1...80
     static let maximumDescriptionLength = 1000
     static let secretNameLengths = 1...30
+    /// How many secret-name suggestions one request may ask for, and how many it gets by default.
+    static let secretNameSuggestionCounts = 1...10
+    static let defaultSecretNameSuggestions = 5
 
     static let maximumWishlistItems = 50
     static let wishlistTitleLengths = 1...200

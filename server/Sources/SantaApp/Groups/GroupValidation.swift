@@ -38,6 +38,7 @@ enum GroupField {
     static let title = "title"
     static let url = "url"
     static let note = "note"
+    static let count = "count"
 }
 
 /// Checks for the fields of a group (spec §5.3).
@@ -85,8 +86,8 @@ enum GroupValidation {
         return name
     }
 
-    /// A secret name exactly when the group uses them (spec §5.6): required in secret-names
-    /// groups, and an error in plain ones.
+    /// A sent secret name, checked (spec §5.6): an error in plain groups. Nil when none was
+    /// sent; a secret-names group then generates one.
     static func secretName(
         _ raw: String?,
         groupUsesSecretNames: Bool,
@@ -100,7 +101,6 @@ enum GroupValidation {
             }
             return secretName(raw, field: field, into: &errors)
         }
-        if groupUsesSecretNames { errors.add(field, FieldErrorMessage.secretNameRequired) }
         return nil
     }
 

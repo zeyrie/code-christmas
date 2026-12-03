@@ -314,13 +314,41 @@ HTTP 200
 [Asserts]
 jsonpath "$.secretNames" == true
 
-# A secret-names group needs one, unique ignoring case.
-POST {{base}}/v1/invites/{{secret_code}}/join
+# ======================================================================== Suggestions
+# Festive names, five by default, up to ten; for a group, never one already taken there.
+GET {{base}}/v1/secret-names/suggestions
 Authorization: Bearer {{bob}}
+HTTP 200
+[Asserts]
+jsonpath "$.names" count == 5
+jsonpath "$.names[0]" matches /^[A-Z][a-z]+ [A-Z][a-z]+( [A-Z][a-z]+)?$/
+jsonpath "$.names[4]" matches /^[A-Z][a-z]+ [A-Z][a-z]+( [A-Z][a-z]+)?$/
+
+GET {{base}}/v1/secret-names/suggestions
+Authorization: Bearer {{bob}}
+[Query]
+invite: {{secret_code}}
+count: 10
+HTTP 200
+[Asserts]
+jsonpath "$.names" count == 10
+body not contains "Rudolph"
+
+GET {{base}}/v1/secret-names/suggestions
+Authorization: Bearer {{bob}}
+[Query]
+count: 11
 HTTP 400
 [Asserts]
-jsonpath "$.errors[?(@.field=='secretName')].field" == "secretName"
+jsonpath "$.errors[?(@.field=='count')].field" == "count"
 
+GET {{base}}/v1/secret-names/suggestions
+[Query]
+invite: {{secret_code}}
+HTTP 401
+
+# ======================================================================== Joining with a secret name
+# A name someone types is checked: unique ignoring case, 1 to 30 characters.
 POST {{base}}/v1/invites/{{secret_code}}/join
 Authorization: Bearer {{bob}}
 {"secretName": " rudolph "}
@@ -343,12 +371,20 @@ HTTP 200
 jsonpath "$.mySecretName" == "Comet"
 jsonpath "$.memberCount" == 2
 
+# Leaving it out gives a generated one.
+POST {{base}}/v1/invites/{{secret_code}}/join
+Authorization: Bearer {{carol}}
+HTTP 200
+[Asserts]
+jsonpath "$.mySecretName" matches /^[A-Z][a-z]+ [A-Z][a-z]+( [A-Z][a-z]+)?$/
+jsonpath "$.memberCount" == 3
+
 # Nobody sees anyone else's secret name, the organizer included, and no wishlist status (spec §5.6).
 GET {{base}}/v1/groups/{{secret}}/members
 Authorization: Bearer {{olive}}
 HTTP 200
 [Asserts]
-jsonpath "$.members" count == 2
+jsonpath "$.members" count == 3
 body not contains "Comet"
 body not contains "hasWishlist"
 body not contains "secretName"

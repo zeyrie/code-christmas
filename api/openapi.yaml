@@ -390,7 +390,8 @@ paths:
         Drawn group: a join request is created for the organizer to decide (202); repeating
         it while pending returns the same 202.
         Already a member: `already_member` (409). Group at capacity, counting pending
-        requests: `group_full` (409). Secret-names groups need `secretName` (spec §5.6).
+        requests: `group_full` (409). In secret-names groups, `secretName` is generated when
+        it's left out (spec §5.6).
       requestBody:
         required: false
         content:
@@ -541,6 +542,39 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+
+  /secret-names/suggestions:
+    get:
+      tags: [Members]
+      operationId: suggestSecretNames
+      summary: Suggest festive secret names
+      description: |
+        Random "Adjective Noun" names (English in v1), each 1–30 characters. With `invite`, names
+        already taken in that group are left out, so any suggestion can be used as it is; an
+        unknown code counts against the invite-lookup limit like `GET /invites/{code}`. Without
+        it, the names suit a group being created.
+      parameters:
+        - name: invite
+          in: query
+          required: false
+          description: The group's invite code, as typed.
+          schema: { type: string, minLength: 1, maxLength: 32 }
+        - name: count
+          in: query
+          required: false
+          description: How many names, 1 to 10.
+          schema: { type: integer, minimum: 1, maximum: 10, default: 5 }
+      responses:
+        "200":
+          description: Suggestions, all different.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecretNameSuggestions" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
 
   # ---------------------------------------------------------------- Wishlists
   /groups/{groupId}/wishlist-reminders:
@@ -981,7 +1015,8 @@ components:
           type: boolean
           description: |
             Can only change while the organizer is the only member (`setting_locked`).
-            Sending the current value is always allowed.
+            Sending the current value is always allowed. Turning it on gives the organizer a
+            generated secret name, which they can change with `PUT /groups/{id}/secret-name`.
         clear:
           type: array
           description: Optional fields to remove. A field can't be both sent and cleared.
@@ -991,7 +1026,9 @@ components:
             enum: [description, budget]
     CreateGroupRequest:
       type: object
-      description: "`mySecretName` is required when `secretNames` is true, and must be omitted otherwise."
+      description: |
+        `mySecretName` is optional when `secretNames` is true (a festive name is generated if it's
+        left out), and must be omitted otherwise.
       required: [name, exchangeDate, secretNames]
       properties:
         name: { type: string, minLength: 1, maxLength: 80 }
@@ -1005,9 +1042,18 @@ components:
         mySecretName: { $ref: "#/components/schemas/SecretName" }
     JoinGroupRequest:
       type: object
-      description: "`secretName` is required for secret-names groups, and must be omitted otherwise."
+      description: |
+        `secretName` is optional for secret-names groups (a festive name, unused in the group, is
+        generated if it's left out), and must be omitted otherwise.
       properties:
         secretName: { $ref: "#/components/schemas/SecretName" }
+    SecretNameSuggestions:
+      type: object
+      required: [names]
+      properties:
+        names:
+          type: array
+          items: { $ref: "#/components/schemas/SecretName" }
     SecretNameRequest:
       type: object
       required: [secretName]

@@ -47,7 +47,8 @@ struct MemberService: Sendable {
     /// Joining a drawn group creates a join request, which arrives with plan S7.
     ///
     /// - Throws: `APIError(.alreadyMember)`, `.groupFull` at `maxMembers`, `.validationFailed`
-    ///   for a missing or unwanted secret name, `.secretNameTaken`, or what `lookUp` throws.
+    ///   for an unwanted or bad secret name, `.secretNameTaken`, or what `lookUp` throws. In a
+    ///   secret-names group, a name left out is generated.
     func join(code typed: String, secretName raw: String?, userID: UUID) async throws -> Components.Schemas.Group {
         let found = try await lookUp(code: typed, for: userID)
         var errors = FieldErrors()
@@ -68,6 +69,11 @@ struct MemberService: Sendable {
                 }
                 guard try await memberships.count(groupID: groupID, on: connection) < maxMembers else {
                     throw APIError(.groupFull)
+                }
+                // Chosen while the group is locked, so concurrent joins can't get the same one.
+                var secretName = secretName
+                if group.secretNames, secretName == nil {
+                    secretName = try await Self.generatedName(in: groupID, memberships: memberships, on: connection)
                 }
                 try await memberships.insert(
                     groupID: groupID, userID: userID, role: .member, secretName: secretName, joinedAt: now, on: connection
@@ -139,19 +145,24 @@ struct MemberService: Sendable {
     // MARK: Secret names
 
     /// `PUT /groups/{id}/secret-name` (spec §5.6): only in secret-names groups, only until the draw.
+    /// The group is locked, as for joins, so a generated name and a chosen one can't collide.
     ///
-    /// - Throws: `APIError(.validationFailed)` in a plain group or for a bad name,
-    ///   `.groupNotOpen` after the draw, or `.secretNameTaken`.
+    /// - Throws: `APIError(.notFound)` for non-members, `.validationFailed` in a plain group or
+    ///   for a bad name, `.groupNotOpen` after the draw, or `.secretNameTaken`.
     func setSecretName(_ raw: String, in groupID: UUID, for userID: UUID) async throws -> Components.Schemas.Group {
-        let view = try await groupService.member(of: groupID, userID: userID)
-        var errors = FieldErrors()
-        let name = GroupValidation.secretName(
-            raw, groupUsesSecretNames: view.group.secretNames, field: GroupField.secretName, into: &errors
-        )
-        try errors.check()
-        guard view.group.state == .open else { throw APIError(.groupNotOpen) }
         do {
-            try await memberships.setSecretName(groupID: groupID, userID: userID, to: name!, on: postgres)
+            try await postgres.withTransaction(logger: logger) { connection in
+                guard let group = try await groups.lock(id: groupID, on: connection),
+                      try await memberships.find(groupID: groupID, userID: userID, on: connection) != nil
+                else { throw APIError(.notFound) }
+                var errors = FieldErrors()
+                let name = GroupValidation.secretName(
+                    raw, groupUsesSecretNames: group.secretNames, field: GroupField.secretName, into: &errors
+                )
+                try errors.check()
+                guard group.state == .open else { throw APIError(.groupNotOpen) }
+                try await memberships.setSecretName(groupID: groupID, userID: userID, to: name!, on: connection)
+            }
         } catch {
             throw Self.unwrap(error)
         }
@@ -164,5 +175,31 @@ struct MemberService: Sendable {
     static func unwrap(_ error: any Error) -> any Error {
         if error.isUniqueViolation(of: UniqueConstraint.secretName) { return APIError(.secretNameTaken) }
         return error
+    }
+
+    /// A generated secret name not taken in the group. Call with the group locked.
+    static func generatedName(in groupID: UUID, memberships: MembershipStore, on connection: PostgresConnection) async throws -> String {
+        var random = SystemRandomNumberGenerator()
+        return SecretNameGenerator.name(excluding: try await memberships.secretNames(groupID: groupID, on: connection), using: &random)
+    }
+
+    // MARK: Suggestions
+
+    /// `GET /secret-names/suggestions` (spec §5.6): `count` festive names (5 by default, at
+    /// most 10), leaving out those taken in the invite's group.
+    ///
+    /// - Throws: `APIError(.validationFailed)` for a count outside 1 to 10, or what `lookUp` throws.
+    func suggestSecretNames(invite: String?, count: Int?, for userID: UUID) async throws -> [String] {
+        let count = count ?? GroupRules.defaultSecretNameSuggestions
+        guard GroupRules.secretNameSuggestionCounts.contains(count) else {
+            throw APIError(.validationFailed, fieldErrors: [.init(field: GroupField.count, message: FieldErrorMessage.suggestionCount)])
+        }
+        var taken: [String] = []
+        if let invite {
+            let found = try await lookUp(code: invite, for: userID)
+            taken = try await memberships.secretNames(groupID: found.group.id, on: postgres)
+        }
+        var random = SystemRandomNumberGenerator()
+        return SecretNameGenerator.names(count, excluding: taken, using: &random)
     }
 }

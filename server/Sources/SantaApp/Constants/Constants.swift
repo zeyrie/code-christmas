@@ -127,7 +127,7 @@ enum FieldErrorMessage {
     static let exchangeDateFormat = "Must be a date written YYYY-MM-DD."
     static let exchangeDatePast = "Can't be in the past."
     static let secretName = "Must be 1 to 30 characters after trimming."
-    static let secretNameRequired = "This group uses secret names: choose one."
+    static let suggestionCount = "Must be 1 to 10."
     static let secretNameNotUsed = "This group doesn't use secret names."
     static let clearAndSet = "Can't both set and clear the same field."
     static let wishlistTitle = "Must be 1 to 200 characters after trimming."

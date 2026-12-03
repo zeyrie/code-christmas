@@ -68,13 +68,20 @@ HTTP 200
 [Asserts]
 jsonpath "$.groups" count == 0
 
-# A secret-names group needs the organizer's secret name; a plain one refuses it.
+# A secret-names group without the organizer's secret name gives them a generated one
+# ("Adjective Noun"); a plain group refuses one.
 POST {{base}}/v1/groups
 Authorization: Bearer {{olive}}
-{"name": "Secret", "exchangeDate": "{{exchange_date}}", "secretNames": true}
-HTTP 400
+{"name": "Secret {{run}}", "exchangeDate": "{{exchange_date}}", "secretNames": true}
+HTTP 201
 [Asserts]
-jsonpath "$.errors[?(@.field=='mySecretName')].field" == "mySecretName"
+jsonpath "$.mySecretName" matches /^[A-Z][a-z]+ [A-Z][a-z]+( [A-Z][a-z]+)?$/
+[Captures]
+generated_group: jsonpath "$.id"
+
+DELETE {{base}}/v1/groups/{{generated_group}}
+Authorization: Bearer {{olive}}
+HTTP 204
 
 POST {{base}}/v1/groups
 Authorization: Bearer {{olive}}
@@ -197,7 +204,8 @@ HTTP 200
 jsonpath "$.budget" not exists
 jsonpath "$.description" not exists
 
-# While the organizer is alone, the secret-names setting can change both ways.
+# While the organizer is alone, the secret-names setting can change both ways: off removes
+# their secret name, on gives them a generated one.
 PATCH {{base}}/v1/groups/{{second}}
 Authorization: Bearer {{olive}}
 {"secretNames": false}
@@ -205,6 +213,14 @@ HTTP 200
 [Asserts]
 jsonpath "$.secretNames" == false
 jsonpath "$.mySecretName" not exists
+
+PATCH {{base}}/v1/groups/{{second}}
+Authorization: Bearer {{olive}}
+{"secretNames": true}
+HTTP 200
+[Asserts]
+jsonpath "$.secretNames" == true
+jsonpath "$.mySecretName" matches /^[A-Z][a-z]+ [A-Z][a-z]+( [A-Z][a-z]+)?$/
 
 # ======================================================================== Invite codes
 POST {{base}}/v1/groups/{{office}}/invite-code

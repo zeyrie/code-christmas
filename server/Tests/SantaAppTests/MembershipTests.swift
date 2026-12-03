@@ -122,7 +122,7 @@ struct InviteTests {
         }
     }
 
-    @Test("A secret-names group needs a secret name to join; a plain group refuses one")
+    @Test("Joining a secret-names group without a secret name gives a generated one; a bad one is refused, and a plain group refuses any")
     func secretNameOnJoin() async throws {
         try await withAuthHarness { harness in
             let ann = try await harness.user("Ann")
@@ -130,7 +130,7 @@ struct InviteTests {
             let secret = try await harness.createGroup(ann, name: "Secret", secretNames: true)
             let plain = try await harness.createGroup(ann, name: "Plain")
 
-            for name in [nil, "  ", String(repeating: "x", count: 31)] {
+            for name in ["  ", String(repeating: "x", count: 31)] {
                 let response = try await harness.join(secret.inviteCode, token: bob, secretName: name)
                 Expect.expectStatus(response, .badRequest, .validationFailed)
                 #expect(try MeTests.fieldErrors(response) == ["secretName"])
@@ -138,6 +138,8 @@ struct InviteTests {
             Expect.expectStatus(try await harness.join(plain.inviteCode, token: bob, secretName: "Snowy"), .badRequest, .validationFailed)
             let joined = try await harness.join(secret.inviteCode, token: bob, secretName: "  Snowy ")
             #expect(try joined.decode(Group.self).mySecretName == "Snowy")
+            let generated = try await harness.join(secret.inviteCode, token: try await harness.user("Cy"), secretName: nil)
+            #expect(try generated.decode(Group.self).mySecretName.map(SecretNameGenerator.all.contains) == true)
         }
     }
 

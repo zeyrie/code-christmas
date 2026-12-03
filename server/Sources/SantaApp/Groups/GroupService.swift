@@ -57,10 +57,14 @@ struct GroupService: Sendable {
         let description = request.description.flatMap { GroupValidation.description($0, into: &errors) }
         let budget = request.budget.map { GroupValidation.budget($0, into: &errors) }
         let exchangeDate = GroupValidation.exchangeDate(request.exchangeDate, now: now, into: &errors)
-        let secretName = GroupValidation.secretName(
+        var secretName = GroupValidation.secretName(
             request.mySecretName, groupUsesSecretNames: request.secretNames, field: GroupField.mySecretName, into: &errors
         )
         try errors.check()
+        if request.secretNames, secretName == nil {
+            var random = SystemRandomNumberGenerator()
+            secretName = SecretNameGenerator.name(excluding: [], using: &random)
+        }
 
         let groupID = try await insertWithFreshCode { inviteCode in
             try await postgres.withTransaction(logger: logger) { connection in
@@ -88,7 +92,8 @@ struct GroupService: Sendable {
 
     /// `PATCH /groups/{id}` (spec §5.3): only the fields sent change; every field is checked and
     /// nothing is saved unless all are valid. `secretNames` can only change while the organizer
-    /// is the only member. Turning it off removes everyone's secret names.
+    /// is the only member. Turning it off removes the organizer's secret name; turning it on
+    /// gives them a generated one.
     func update(
         _ groupID: UUID,
         with request: Components.Schemas.GroupUpdate,
@@ -126,7 +131,14 @@ struct GroupService: Sendable {
                 guard try await memberships.count(groupID: groupID, on: connection) == 1 else {
                     throw APIError(.settingLocked)
                 }
-                if request.secretNames == false { try await memberships.clearSecretNames(groupID: groupID, on: connection) }
+                if request.secretNames == false {
+                    try await memberships.clearSecretNames(groupID: groupID, on: connection)
+                } else {
+                    // The organizer is alone, so no name is taken.
+                    var random = SystemRandomNumberGenerator()
+                    let name = SecretNameGenerator.name(excluding: [], using: &random)
+                    try await memberships.setSecretName(groupID: groupID, userID: userID, to: name, on: connection)
+                }
             }
             try await groups.update(
                 id: groupID, name: name, description: description, budget: budget, exchangeDate: exchangeDate,

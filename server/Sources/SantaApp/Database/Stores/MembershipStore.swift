@@ -104,6 +104,14 @@ struct MembershipStore: Sendable {
         ).decode(UUID.self).collect()
     }
 
+    /// The secret names in use in a group, for generating one that isn't.
+    func secretNames(groupID: UUID, on db: some QueryRunner) async throws -> [String] {
+        try await db.run(
+            "SELECT secret_name FROM memberships WHERE group_id = \(groupID) AND secret_name IS NOT NULL",
+            logger: logger
+        ).decode(String.self).collect()
+    }
+
     /// Sets a secret name. Fails with a unique violation if it's taken in the group.
     func setSecretName(groupID: UUID, userID: UUID, to name: String, on db: some QueryRunner) async throws {
         _ = try await db.run(

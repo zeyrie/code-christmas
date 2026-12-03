@@ -68,10 +68,9 @@ struct GroupTests {
         (Create(name: "G", exchangeDate: "2099-02-30", secretNames: false), ["exchangeDate"]),
         (Create(name: "G", exchangeDate: "99-01-01", secretNames: false), ["exchangeDate"]),
         (Create(name: "G", exchangeDate: "2099-1-1", secretNames: false), ["exchangeDate"]),
-        (Create(name: "G", exchangeDate: "2099-01-01", secretNames: true), ["mySecretName"]),
         (Create(name: "G", exchangeDate: "2099-01-01", secretNames: false, mySecretName: "Frosty"), ["mySecretName"]),
         (Create(name: "G", exchangeDate: "2099-01-01", secretNames: true, mySecretName: String(repeating: "x", count: 31)), ["mySecretName"]),
-        (Create(name: "", budget: .init(amountMinor: -5, currency: "ZZZ"), exchangeDate: "nope", secretNames: true),
+        (Create(name: "", budget: .init(amountMinor: -5, currency: "ZZZ"), exchangeDate: "nope", secretNames: true, mySecretName: " "),
          ["name", "budget.amountMinor", "budget.currency", "exchangeDate", "mySecretName"]),
         ]
 
@@ -224,7 +223,7 @@ struct GroupTests {
         }
     }
 
-    @Test("Secret names can be switched while the organizer is alone; switching off removes their name; then it locks")
+    @Test("Secret names can be switched while the organizer is alone; off removes their name, on generates one; then it locks")
     func secretNamesSetting() async throws {
         try await withAuthHarness { harness in
             let ann = try await harness.user("Ann")
@@ -236,7 +235,7 @@ struct GroupTests {
             #expect(off.mySecretName == nil)
             let on = try await harness.send(.patch, Endpoint.group(group.id), token: ann, json: Update(secretNames: true)).decode(Group.self)
             #expect(on.secretNames == true)
-            #expect(on.mySecretName == nil, "The organizer chooses a new one with PUT /secret-name")
+            #expect(on.mySecretName.map(SecretNameGenerator.all.contains) == true, "A generated one, changeable with PUT /secret-name")
 
             try await harness.joined(on, token: try await harness.user("Bob"), secretName: "Snowy")
             Expect.expectStatus(

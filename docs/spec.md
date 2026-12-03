@@ -434,12 +434,18 @@ at the exchange.
 **Setting it up**
 - The organizer turns on `secretNames` when creating the group. It can only be changed
   while the organizer is the only member (`409 setting_locked` after that). Turning it off
-  removes the organizer's secret name; turning it on later leaves them without one until
-  they choose it with `PUT /groups/{id}/secret-name`. The draw (§6) refuses a
-  secret-names group in which any member has no secret name.
-- Each member picks a secret name for that group: the organizer when creating it, others
-  when joining or requesting to join. The invite preview tells the app whether to ask.
-  The apps offer random festive suggestions, generated on the phone.
+  removes the organizer's secret name; turning it on later gives them a generated one.
+- Every member of a secret-names group always has a secret name, so the draw never meets
+  one without. Each member picks one for that group (the organizer when creating it,
+  others when joining or requesting to join), or leaves it out and gets a generated one.
+  The invite preview tells the app whether to ask.
+- **Suggestions** come from the server: `GET /secret-names/suggestions?invite={code}&count=5`
+  returns random festive "Adjective Noun" names (English in v1, §9), such as "Jolly
+  Reindeer", leaving out names already taken in that group (members and pending join
+  requests), so any of them can be used as is. Without `invite`, the names suit a group
+  being created. An unknown code counts against the invite-lookup limit (§5.3). Generated
+  names are picked the same way, while the group is locked, so two people joining at once
+  can't be given the same one.
 - 1–30 characters, trimmed. Unique within the group, case-insensitively, across both
   members and pending join requests (`409 secret_name_taken`). Can be changed with
   `PUT /groups/{id}/secret-name` until the draw (`409 group_not_open` after).
@@ -715,6 +721,7 @@ requests never wait on APNs, FCM, or email.
 | GET | `/groups/{groupId}/members` | member | List members |
 | DELETE | `/groups/{groupId}/members/{userId}` | organizer / self | Remove or leave |
 | PUT | `/groups/{groupId}/secret-name` | member | Change my secret name (secret-names groups, before the draw) |
+| GET | `/secret-names/suggestions` | user | Festive secret-name suggestions, optionally for a group by invite code |
 | POST | `/groups/{groupId}/wishlist-reminders` | organizer | Remind members without a wishlist |
 | GET | `/groups/{groupId}/wishlist` | member | My wishlist |
 | POST | `/groups/{groupId}/wishlist/items` | member | Add an item |

@@ -83,6 +83,11 @@ extension APIHandler {
         }
     }
 
+    func suggestSecretNames(_ input: Operations.SuggestSecretNames.Input) async throws -> Operations.SuggestSecretNames.Output {
+        let names = try await services.members.suggestSecretNames(invite: input.query.invite, count: input.query.count, for: caller)
+        return .ok(.init(body: .json(.init(names: names))))
+    }
+
     // MARK: Wishlists
 
     func sendWishlistReminders(_ input: Operations.SendWishlistReminders.Input) async throws -> Operations.SendWishlistReminders.Output {
