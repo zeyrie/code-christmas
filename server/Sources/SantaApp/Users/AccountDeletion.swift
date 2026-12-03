@@ -21,6 +21,9 @@ struct AccountDeletion: Sendable {
     /// Nil when Apple isn't configured.
     let appleExchanger: (any AppleTokenExchanger)?
     let revocations: AppleRevocations
+    /// The client ID to exchange a fresh authorization code with when no token is stored:
+    /// the configured bundle ID.
+    let fallbackClientID: String?
     let groups: GroupStore
     let memberships: MembershipStore
     let draws: DrawService
@@ -66,7 +69,7 @@ struct AccountDeletion: Sendable {
     func tokenToRevoke(for userID: UUID, code: String?) async throws -> StoredAppleToken? {
         guard try await identities.providers(userID: userID, on: postgres).contains(.apple) else { return nil }
         let stored = try await appleTokens.token(userID: userID, on: postgres)
-        if let code, let appleExchanger, let clientID = stored?.clientID ?? revocations.fallbackClientID {
+        if let code, let appleExchanger, let clientID = stored?.clientID ?? fallbackClientID {
             do {
                 return StoredAppleToken(refreshToken: try await appleExchanger.exchange(code: code, clientID: clientID), clientID: clientID)
             } catch {

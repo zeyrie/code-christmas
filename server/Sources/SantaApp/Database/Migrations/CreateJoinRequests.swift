@@ -35,6 +35,8 @@ struct CreateJoinRequests: DatabaseMigration {
             """,
             logger: logger
         )
+        // Deleting a user cascades to their requests; the primary key leads with the group.
+        try await connection.query("CREATE INDEX join_requests_user ON join_requests (user_id)", logger: logger)
     }
 
     func revert(connection: PostgresConnection, logger: Logger) async throws {

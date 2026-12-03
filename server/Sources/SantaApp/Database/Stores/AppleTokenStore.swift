@@ -12,8 +12,7 @@ import PostgresNIO
 /// An Apple refresh token, and the client ID (bundle ID) it was issued for.
 struct StoredAppleToken: Sendable, Equatable {
     let refreshToken: String
-    /// Nil for tokens stored before client IDs were (migration 0008).
-    let clientID: String?
+    let clientID: String
 }
 
 /// A revocation still to do after an account is gone (spec §3.3).
@@ -43,7 +42,7 @@ struct AppleTokenStore: Sendable {
 
     func token(userID: UUID, on db: some QueryRunner) async throws -> StoredAppleToken? {
         try await db.run("SELECT refresh_token, client_id FROM apple_tokens WHERE user_id = \(userID)", logger: logger)
-            .decode((String, String?).self).collect().first.map { StoredAppleToken(refreshToken: $0.0, clientID: $0.1) }
+            .decode((String, String).self).collect().first.map { StoredAppleToken(refreshToken: $0.0, clientID: $0.1) }
     }
 
     // MARK: Pending revocations
@@ -70,7 +69,7 @@ struct AppleTokenStore: Sendable {
             FOR UPDATE SKIP LOCKED
             """,
             logger: logger
-        ).decode((UUID, String, String?, Int, Date).self).collect().map {
+        ).decode((UUID, String, String, Int, Date).self).collect().map {
             PendingAppleRevocation(id: $0.0, token: StoredAppleToken(refreshToken: $0.1, clientID: $0.2), attempts: $0.3, createdAt: $0.4)
         }
     }
@@ -83,7 +82,7 @@ struct AppleTokenStore: Sendable {
             WHERE id = \(id) FOR UPDATE SKIP LOCKED
             """,
             logger: logger
-        ).decode((UUID, String, String?, Int, Date).self).collect().first.map {
+        ).decode((UUID, String, String, Int, Date).self).collect().first.map {
             PendingAppleRevocation(id: $0.0, token: StoredAppleToken(refreshToken: $0.1, clientID: $0.2), attempts: $0.3, createdAt: $0.4)
         }
     }

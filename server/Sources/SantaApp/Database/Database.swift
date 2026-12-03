@@ -26,6 +26,9 @@ enum Database {
     }
 
     /// All migrations, in order. Append new ones; never reorder or edit applied ones.
+    ///
+    /// These seven are the baseline from 0.1.0-beta.2, when every database was recreated: the
+    /// betas before it had an eighth that patched earlier tables, folded in here.
     static let migrations: [any DatabaseMigration] = [
         CreateAccounts(),
         CreateEmailChallenges(),
@@ -34,7 +37,6 @@ enum Database {
         CreateDraws(),
         CreateJoinRequests(),
         CreateNotifications(),
-        CreateAppleRevocations(),
     ]
 
     static func makeMigrations() async -> DatabaseMigrations {

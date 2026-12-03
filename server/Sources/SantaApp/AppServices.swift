@@ -183,13 +183,13 @@ struct AppServices: Sendable {
         let appleClient = apple.map { AppleTokenClient(settings: $0, timeSource: timeSource) }
         let revocations = AppleRevocations(
             postgres: postgres, store: appleTokenStore,
-            revoker: providerClients?.appleRevocations ?? appleClient,
-            fallbackClientID: apple?.bundleIDs.sorted().first, timeSource: timeSource, logger: accountsLogger
+            revoker: providerClients?.appleRevocations ?? appleClient, timeSource: timeSource, logger: accountsLogger
         )
         self.appleRevocations = revocations
         self.accountDeletion = AccountDeletion(
             postgres: postgres, users: userStore, identities: identityStore, appleTokens: appleTokenStore,
-            appleExchanger: providerClients?.appleTokens ?? appleClient, revocations: revocations, groups: groupStore,
+            appleExchanger: providerClients?.appleTokens ?? appleClient, revocations: revocations,
+            fallbackClientID: apple?.bundleIDs.sorted().first, groups: groupStore,
             memberships: membershipStore, draws: draws, notifications: notificationQueue, timeSource: timeSource,
             logger: accountsLogger
         )

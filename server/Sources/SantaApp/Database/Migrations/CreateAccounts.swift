@@ -72,6 +72,11 @@ struct CreateAccounts: DatabaseMigration {
             """,
             logger: logger
         )
+        // Deleting a session (with its user) cascades to its retired tokens.
+        try await connection.query(
+            "CREATE INDEX retired_refresh_tokens_session ON retired_refresh_tokens (session_id)",
+            logger: logger
+        )
     }
 
     func revert(connection: PostgresConnection, logger: Logger) async throws {

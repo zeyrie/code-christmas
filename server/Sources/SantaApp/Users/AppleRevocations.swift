@@ -18,8 +18,6 @@ struct AppleRevocations: Sendable {
     let store: AppleTokenStore
     /// Nil when Apple isn't configured: revocations wait until it is.
     let revoker: (any AppleTokenRevoker)?
-    /// The client ID for tokens stored before client IDs were: the configured bundle ID.
-    let fallbackClientID: String?
     let timeSource: any TimeSource
     let logger: Logger
 
@@ -56,8 +54,7 @@ struct AppleRevocations: Sendable {
         guard let revoker else { return }
         let now = timeSource.now
         do {
-            guard let clientID = pending.token.clientID ?? fallbackClientID else { throw RevocationError.noClientID }
-            let result = try await revoker.revoke(refreshToken: pending.token.refreshToken, clientID: clientID)
+            let result = try await revoker.revoke(refreshToken: pending.token.refreshToken, clientID: pending.token.clientID)
             try await store.deletePending(id: pending.id, on: connection)
             logger.info(result == .revoked ? LogMessage.appleRevoked : LogMessage.appleTokenAlreadyInvalid)
         } catch {
@@ -72,11 +69,6 @@ struct AppleRevocations: Sendable {
                 logger.warning(LogMessage.appleRevocationFailed, metadata: metadata)
             }
         }
-    }
-
-    enum RevocationError: Error {
-        /// Neither the token nor the configuration names a client ID.
-        case noClientID
     }
 }
 

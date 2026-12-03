@@ -91,8 +91,10 @@ Session       id, userId, refreshTokenHash, createdAt, lastUsedAt, expiresAt,
 RetiredRefreshToken tokenHash, sessionId, retiredAt   -- earlier tokens, for reuse detection
 EmailChallenge id, emailNormalized, tokenHash, codeHMAC, attempts, clientAddress?,
               createdAt, expiresAt, consumedAt?
-AppleToken    userId, refreshToken, updatedAt   -- the newest one; only used to revoke on deletion
-PendingAppleRevocation id, refreshToken, attempts, nextAttemptAt, createdAt
+AppleToken    userId, refreshToken, clientId, updatedAt
+                                            -- the newest one, and the bundle ID it was issued
+                                            -- for; only used to revoke on deletion
+PendingAppleRevocation id, refreshToken, clientId, attempts, nextAttemptAt, createdAt
                                             -- revocations still to do after an account is gone
 ```
 

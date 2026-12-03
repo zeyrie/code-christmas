@@ -41,6 +41,8 @@ struct CreateGroups: DatabaseMigration {
             """,
             logger: logger
         )
+        // Deleting a user checks they organize no group.
+        try await connection.query("CREATE INDEX groups_organizer ON groups (organizer_id)", logger: logger)
         try await connection.query(
             """
             CREATE TABLE memberships (

@@ -55,16 +55,14 @@ func withAppleHarness(_ body: @escaping @Sendable (AuthHarness, FakeAppleTokens,
 
 extension AuthHarness {
     /// An onboarded Apple user, with a stored Apple token unless `storedToken` is nil.
-    func appleUser(_ name: String, storedToken: String? = "stored-token", clientID: String? = TestProviders.appleBundleID) async throws -> (token: String, id: UUID) {
+    func appleUser(_ name: String, storedToken: String? = "stored-token") async throws -> (token: String, id: UUID) {
         let response = try await signIn(.apple(name: name))
         let id = UUID(wire: response.user.id)!
         _ = try await services.users.update(userID: id, with: .init(acceptedTermsVersion: config.terms.currentVersion))
         if let storedToken {
-            if let clientID {
-                try await services.appleTokenStore.save(userID: id, refreshToken: storedToken, clientID: clientID, at: clock.now, on: postgres)
-            } else {
-                try await execute("INSERT INTO apple_tokens (user_id, refresh_token, updated_at) VALUES (\(id), \(storedToken), \(clock.now))")
-            }
+            try await services.appleTokenStore.save(
+                userID: id, refreshToken: storedToken, clientID: TestProviders.appleBundleID, at: clock.now, on: postgres
+            )
         }
         return (response.tokens.accessToken, id)
     }
@@ -296,24 +294,23 @@ struct AppleRevocationTests {
         #expect(AppleRevocations.delay(afterFailures: 40) == 6 * 60 * 60)
     }
 
-    @Test("A token stored before client IDs were uses the configured bundle ID; without either it keeps waiting")
+    @Test("A revocation goes out with the client ID its token was issued for; without Apple configured it keeps waiting")
     func clientIDs() async throws {
         try await withAppleHarness { harness, _, revoker in
-            let ann = try await harness.appleUser("Ann", storedToken: "legacy", clientID: nil)
-            SessionTests.expectStatus(try await harness.deleteAccount(ann.token), .noContent)
-            #expect(revoker.calls.map(\.clientID) == [TestProviders.appleBundleID])
-
             let service = harness.services.appleRevocations
-            let id = try await harness.services.appleTokenStore.addPending(StoredAppleToken(refreshToken: "orphan", clientID: nil), at: harness.clock.now, on: harness.postgres)
-            let unnamed = AppleRevocations(postgres: service.postgres, store: service.store, revoker: revoker, fallbackClientID: nil, timeSource: service.timeSource, logger: service.logger)
-            try await unnamed.attempt(id)
-            #expect(try await harness.pendingRevocations().map(\.attempts) == [1])
+            let other = "com.example.santa.other"
+            let id = try await harness.services.appleTokenStore.addPending(
+                StoredAppleToken(refreshToken: "orphan", clientID: other), at: harness.clock.now, on: harness.postgres
+            )
 
             // Apple not configured: revocations wait untouched.
-            let unconfigured = AppleRevocations(postgres: service.postgres, store: service.store, revoker: nil, fallbackClientID: nil, timeSource: service.timeSource, logger: service.logger)
-            harness.clock.advance(by: 3600)
+            let unconfigured = AppleRevocations(postgres: service.postgres, store: service.store, revoker: nil, timeSource: service.timeSource, logger: service.logger)
             try await unconfigured.retryDue()
-            #expect(try await harness.pendingRevocations().map(\.attempts) == [1])
+            #expect(try await harness.pendingRevocations().map(\.attempts) == [0])
+
+            try await service.attempt(id)
+            #expect(revoker.calls.map(\.clientID) == [other])
+            #expect(try await harness.pendingRevocations().isEmpty)
             // A revocation that's gone is nothing to do.
             try await service.attempt(UUID())
         }
