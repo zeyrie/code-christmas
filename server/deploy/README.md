@@ -19,15 +19,41 @@ all of them. The image carries the version in its OCI labels and as `SANTA_VERSI
 logs it at startup, and `/v1/health` returns it as `Santa-Version`, so
 `curl -sI https://santa.zeyrie.com/v1/health` says what production runs.
 
-To release: merge into `development`, tag, build and push from the tag, deploy to the sandbox,
-run `e2e/run.sh`, then set production's image to the version.
+To release:
 
-```sh
-git checkout development && git pull
-git tag -a server-v0.1.0-beta.2 -m "Secret Santa server 0.1.0-beta.2" && git push origin server-v0.1.0-beta.2
-scripts/db.sh start                                  # the smoke test uses it
-scripts/build-image.sh --push
-```
+1. Merge into `development`, tag, and build and push from the tag:
+
+   ```sh
+   git checkout development && git pull
+   git tag -a server-v0.1.0-beta.2 -m "Secret Santa server 0.1.0-beta.2" && git push origin server-v0.1.0-beta.2
+   scripts/db.sh start                                  # the smoke test uses it
+   scripts/build-image.sh --push
+   ```
+
+2. **Sandbox:** on both apps (`santa-sandbox-server`, `santa-proxycheck-server`), change the
+   image tag, save, deploy, then run `e2e/run.sh`.
+3. **Production:** in **secret-santa → santa-server → General → Provider (Docker)**, change the
+   image to `registry.zeyrie.link/santa-server:<version>` and **save before pressing Deploy**.
+   Deploy only redeploys the image that is saved on the app; pressing it alone restarts the
+   old version.
+4. **Check what is live:**
+
+   ```sh
+   curl -sI https://santa.zeyrie.com/v1/health | grep -i santa-version
+   ```
+
+   It must name the new version. If it names the old one after the deployment finished, the
+   new one didn't stay up and Docker Swarm rolled back: read the app's logs (a configuration
+   error says which setting is wrong).
+
+**Before a release that adds a database migration** (a new file in `Database/Migrations`),
+take a manual backup ("Run manually" on santa-postgres's Backups tab).
+
+**To roll back**, set the previous version's tag and deploy. That works when the release added
+no migration. If it did, the older version refuses to start: the migration library stops when
+the database holds migrations it doesn't know ("applied migrations are inconsistent"). Then
+either ship a fixed version forward, or restore the backup taken before the release (below),
+which loses what was written since, and deploy the previous version.
 
 ## Building and shipping an image
 
