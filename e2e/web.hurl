@@ -23,7 +23,7 @@ header "Strict-Transport-Security" exists
 header "X-Frame-Options" == "DENY"
 
 # The invite page shows the code as typed, and nothing about any group.
-GET {{base}}/join/abcd efgh
+GET {{base}}/join/abcd%20efgh
 HTTP 200
 [Asserts]
 header "Content-Type" contains "text/html"

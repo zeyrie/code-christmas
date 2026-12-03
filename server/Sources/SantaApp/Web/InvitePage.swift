@@ -22,9 +22,9 @@ struct InvitePage: Sendable {
     static let codeParameter = "code"
 
     /// The page for a typed code: shown back the way people type it, or not at all when it
-    /// can't be one.
+    /// can't be one. The code arrives from the path still percent-encoded.
     func html(code typed: String) -> String {
-        let code = InviteCode.normalize(typed).map { "\($0.prefix(4))-\($0.suffix(4))" }
+        let code = InviteCode.normalize(typed.removingPercentEncoding ?? typed).map { "\($0.prefix(4))-\($0.suffix(4))" }
         let stores = [(appStoreURL, "Get it on the App Store"), (playStoreURL, "Get it on Google Play")]
             .compactMap { url, label in url.map { "<p><a href=\"\(Self.escaped($0))\">\(label)</a></p>" } }
             .joined(separator: "\n")

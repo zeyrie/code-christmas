@@ -134,6 +134,11 @@ struct AppLinkTests {
         try await withAuthHarness { harness in
             let page = try await harness.send(.get, "/join/ABCDEFGH").text
             #expect(page.contains("ABCD-EFGH") && !page.contains("<a href"))
+            // Typed with a space or a hyphen, as people do.
+            #expect(try await harness.send(.get, "/join/abcd%20efgh").text.contains("ABCD-EFGH"))
+            #expect(try await harness.send(.get, "/join/abcd-efgh").text.contains("ABCD-EFGH"))
+            // Broken percent-encoding is just not a code.
+            #expect(!(try await harness.send(.get, "/join/%E0%A4%A").text.contains("<strong>")))
         }
     }
 
