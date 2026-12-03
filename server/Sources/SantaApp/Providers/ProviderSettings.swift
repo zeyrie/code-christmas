@@ -13,6 +13,7 @@ enum ProviderRules {
     static let appleIssuer = "https://appleid.apple.com"
     static let appleKeysURL = "https://appleid.apple.com/auth/keys"
     static let appleTokenURL = "https://appleid.apple.com/auth/token"
+    static let appleRevokeURL = "https://appleid.apple.com/auth/revoke"
     /// Apple's client secret is a JWT for this audience, valid for at most six months.
     static let appleClientSecretAudience = "https://appleid.apple.com"
     static let appleClientSecretLifetime: TimeInterval = 5 * 60

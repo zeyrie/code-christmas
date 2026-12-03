@@ -168,10 +168,3 @@ body not contains "Decoding"
 body not contains "codingPath"
 body not contains "underlying"
 
-# ======================================================================== Not built yet
-# Account deletion arrives in S9; until then it answers 501.
-DELETE {{base}}/v1/me
-Authorization: Bearer {{erin}}
-HTTP 501
-[Asserts]
-jsonpath "$.code" == "not_implemented"

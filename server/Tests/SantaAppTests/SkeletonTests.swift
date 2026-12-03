@@ -133,6 +133,7 @@ struct SkeletonTests {
             .conflict: [
                 .groupNotOpen, .groupNotDrawn, .groupFull, .wishlistFull, .secretNameTaken,
                 .settingLocked, .alreadyMember, .organizerCannotLeave, .wouldDropBelowMinimum,
+                .appleReauthorizationRequired,
             ],
             .unprocessableContent: [.drawInfeasible, .insertionInfeasible],
             .tooManyRequests: [.rateLimited],

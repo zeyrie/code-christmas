@@ -108,6 +108,12 @@ enum LogMessage {
     static let joinRequested: Logger.Message = "Join request created"
     static let joinRequestDeclined: Logger.Message = "Join request declined"
     static let joinRequestApproved: Logger.Message = "Join request approved"
+    // account deletion
+    static let accountDeleted: Logger.Message = "Account deleted"
+    static let appleRevoked: Logger.Message = "Apple link revoked"
+    static let appleTokenAlreadyInvalid: Logger.Message = "Apple token already invalid: nothing to revoke"
+    static let appleRevocationFailed: Logger.Message = "Apple revocation failed, will retry"
+    static let appleRevocationOverdue: Logger.Message = "Apple revocation still failing after 7 days: needs the operator"
     // notifications
     static let deviceRegistered: Logger.Message = "Push device registered"
     static let notificationNotQueued: Logger.Message = "Notification could not be queued"

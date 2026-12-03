@@ -37,14 +37,14 @@ struct WishlistService: Sendable {
     func add(_ input: Components.Schemas.WishlistItemInput, in groupID: UUID, for userID: UUID) async throws
         -> Components.Schemas.WishlistItem
     {
-        _ = try await groupService.member(of: groupID, userID: userID)
-        let fields = try GroupValidation.wishlistItem(input)
         let now = timeSource.now
         let item = try await postgres.withTransaction(logger: logger) { connection in
-            // Locked, so two adds at 49 items can't both get in.
+            // The membership is locked, so two adds at 49 items can't both get in. Checked first,
+            // so a non-member is told only that there's nothing here.
             guard try await memberships.lock(groupID: groupID, userID: userID, on: connection) != nil else {
                 throw APIError(.notFound)
             }
+            let fields = try GroupValidation.wishlistItem(input)
             guard try await wishlists.count(groupID: groupID, userID: userID, on: connection) < GroupRules.maximumWishlistItems else {
                 throw APIError(.wishlistFull)
             }

@@ -46,6 +46,8 @@ let package = Package(
         // Background jobs (spec §9): a persistent queue in Postgres, with retries and delays.
         .package(url: "https://github.com/hummingbird-project/swift-jobs.git", from: "1.4.0"),
         .package(url: "https://github.com/hummingbird-project/swift-jobs-postgres.git", from: "1.5.0"),
+        // Already in the graph through Hummingbird; the server runs its job services with it.
+        .package(url: "https://github.com/swift-server/swift-service-lifecycle.git", from: "2.13.0"),
         // Test-only: reads api/openapi.yaml to check the server against the contract.
         .package(url: "https://github.com/jpsim/Yams.git", from: "6.0.0"),
     ],
@@ -99,6 +101,7 @@ let package = Package(
                 "DrawEngine",
                 "PushClient",
                 .product(name: "Jobs", package: "swift-jobs"),
+                .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
                 .product(name: "JobsPostgres", package: "swift-jobs-postgres"),
                 .product(name: "Hummingbird", package: "hummingbird"),
                 .product(name: "PostgresNIO", package: "postgres-nio"),
@@ -139,6 +142,7 @@ let package = Package(
                 "SMTPClient",
                 "PushClient",
                 .product(name: "Jobs", package: "swift-jobs"),
+                .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
                 .product(name: "Hummingbird", package: "hummingbird"),
                 .product(name: "HummingbirdTesting", package: "hummingbird"),
                 .product(name: "PostgresNIO", package: "postgres-nio"),

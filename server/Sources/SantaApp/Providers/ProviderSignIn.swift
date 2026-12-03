@@ -97,7 +97,9 @@ struct ProviderSignIn: Sendable {
         let userID = UUID(wire: response.user.id)!
         do {
             let refreshToken = try await appleTokens.exchange(code: request.authorizationCode, clientID: claims.aud.value[0])
-            try await appleTokenStore.save(userID: userID, refreshToken: refreshToken, at: timeSource.now, on: postgres)
+            try await appleTokenStore.save(
+                userID: userID, refreshToken: refreshToken, clientID: claims.aud.value[0], at: timeSource.now, on: postgres
+            )
             logger.info(LogMessage.appleTokenStored, metadata: [LogKey.userID: .string(userID.wire)])
         } catch {
             logger.error(LogMessage.appleExchangeFailed, metadata: [

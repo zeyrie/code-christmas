@@ -67,14 +67,4 @@ struct DeviceStore: Sendable {
     func delete(token: String, on db: some QueryRunner) async throws {
         _ = try await db.run("DELETE FROM devices WHERE token = \(token)", logger: logger).collect()
     }
-
-    /// The session's device, for tests and the session manager.
-    func device(sessionID: UUID, on db: some QueryRunner) async throws -> StoredDevice? {
-        try await db.run(
-            "SELECT user_id, platform, token FROM devices WHERE session_id = \(sessionID)",
-            logger: logger
-        ).decode((UUID, String, String).self).collect().first.map {
-            StoredDevice(userID: $0.0, platform: StoredDevice.Platform(rawValue: $0.1)!, token: $0.2)
-        }
-    }
 }

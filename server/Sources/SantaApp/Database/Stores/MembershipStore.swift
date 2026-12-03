@@ -69,6 +69,24 @@ struct MembershipStore: Sendable {
         }
     }
 
+    func setRole(groupID: UUID, userID: UUID, to role: MemberRole, on db: some QueryRunner) async throws {
+        _ = try await db.run(
+            "UPDATE memberships SET role = \(role.rawValue) WHERE group_id = \(groupID) AND user_id = \(userID)",
+            logger: logger
+        ).collect()
+    }
+
+    /// The member who joined first, other than `userID`: who inherits the group (spec §3.3).
+    func longestStanding(groupID: UUID, excluding userID: UUID, on db: some QueryRunner) async throws -> UUID? {
+        try await db.run(
+            """
+            SELECT user_id FROM memberships WHERE group_id = \(groupID) AND user_id <> \(userID)
+            ORDER BY joined_at, user_id LIMIT 1
+            """,
+            logger: logger
+        ).decode(UUID.self).collect().first
+    }
+
     /// The group's members, by user ID.
     func memberIDs(groupID: UUID, on db: some QueryRunner) async throws -> [UUID] {
         try await db.run(

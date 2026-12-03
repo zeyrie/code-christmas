@@ -121,9 +121,12 @@ retry, and never holds up the deletion.
 3. Delete the user's wishlists, devices, sessions, and identities.
 4. Hard-delete the `User` row.
 5. **Revoke at Apple** (`POST https://appleid.apple.com/auth/revoke`) with the token from
-   step 1, after the deletion has committed. If Apple can't be reached or errors, the token
-   moves to `PendingAppleRevocation` and a background job (§9) retries with exponential
-   backoff (1 minute, doubling, at most 6 hours apart) until Apple accepts it. If Apple
+   step 1, after the deletion has committed. (The pending revocation is recorded in the
+   same transaction as the deletion, so it can't be lost if the server stops before Apple
+   answers; Apple tokens are stored with the client ID they were issued for, which revoking
+   needs.) If Apple can't be reached or errors, the token
+   stays in `PendingAppleRevocation` and a background job (§9), run every minute, retries
+   with exponential backoff (1 minute, doubling, at most 6 hours apart) until Apple accepts it. If Apple
    says the token is already invalid, there's nothing left to revoke and the row is
    dropped. Each failed attempt is logged; a revocation still pending after 7 days is
    logged at `error` so the operator can follow up.

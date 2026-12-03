@@ -122,6 +122,25 @@ struct GroupStore: Sendable {
         ).decode(Row.self).collect().first.map(Self.decode)
     }
 
+    /// Every group `userID` is a member of, locked like `lock(id:on:)`, in ID order so that
+    /// two transactions locking several groups can't deadlock.
+    func lockAll(forMember userID: UUID, on connection: PostgresConnection) async throws -> [StoredGroup] {
+        try await connection.run(
+            """
+            SELECT \(unescaped: Self.columns) FROM groups g
+            WHERE g.id IN (SELECT group_id FROM memberships WHERE user_id = \(userID))
+            ORDER BY g.id FOR UPDATE
+            """,
+            logger: logger
+        ).decode(Row.self).collect().map(Self.decode)
+    }
+
+    /// Makes `userID` the group's organizer, on the group's side; the membership's role is
+    /// `MembershipStore.setRole`.
+    func setOrganizer(groupID: UUID, to userID: UUID, on db: some QueryRunner) async throws {
+        _ = try await db.run("UPDATE groups SET organizer_id = \(userID) WHERE id = \(groupID)", logger: logger).collect()
+    }
+
     /// The group with this invite code, locked like `lock(id:on:)`.
     func lock(inviteCode: String, on connection: PostgresConnection) async throws -> StoredGroup? {
         try await connection.run(

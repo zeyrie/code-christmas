@@ -14,6 +14,7 @@ import OpenAPIHummingbird
 import PostgresMigrations
 import PostgresNIO
 import SantaAPI
+import ServiceLifecycle
 import SMTPClient
 
 /// Builds the server. Used by the executable and by tests.
@@ -82,8 +83,13 @@ func buildApplication(
         notificationQueue: notificationQueue ?? JobsNotificationQueue(queue: jobQueue!, logger: notificationsLogger),
         emailSender: emailSender, providerClients: providerClients, pushSender: pushSender
     )
-    jobQueue?.registerJob(parameters: NotificationJob.self) { [notifications = services.notifications] job, _ in
-        try await notifications.deliver(job.event)
+    var backgroundServices: [any Service] = []
+    if let jobQueue {
+        services.registerJobs(on: jobQueue)
+        // Apple revocations still pending after account deletion (spec §3.3), every minute.
+        var schedule = JobSchedule()
+        schedule.addJob(AppleRevocationJob(), schedule: .everyMinute())
+        backgroundServices = [jobQueue.processor(), await schedule.scheduler(on: jobQueue, named: AppleRevocationJob.jobName)]
     }
 
     let httpLogger = logs.logger(.http)
@@ -114,7 +120,7 @@ func buildApplication(
         // middleware runs.
         responder: HeadResponder(router.buildResponder()),
         configuration: .init(address: .hostname(config.http.host, port: config.http.port)),
-        services: [postgres] + (jobQueue.map { [$0.processor()] } ?? []),
+        services: [postgres] + backgroundServices,
         logger: serverLogger
     )
     app.beforeServerStarts { [databaseLogger] in
@@ -177,5 +183,18 @@ extension AppConfig {
                 })
             ),
         ]
+    }
+}
+
+extension AppServices {
+    /// The background jobs: delivering notifications (spec §9), and retrying Apple revocations
+    /// (spec §3.3).
+    func registerJobs(on queue: JobQueue<some JobQueueDriver>) {
+        queue.registerJob(parameters: NotificationJob.self) { [notifications] job, _ in
+            try await notifications.deliver(job.event)
+        }
+        queue.registerJob(parameters: AppleRevocationJob.self) { [appleRevocations] _, _ in
+            try await appleRevocations.retryDue()
+        }
     }
 }

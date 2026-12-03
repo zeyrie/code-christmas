@@ -31,6 +31,7 @@ enum ErrorCode: String, Sendable, CaseIterable {
     case alreadyMember = "already_member"
     case organizerCannotLeave = "organizer_cannot_leave"
     case wouldDropBelowMinimum = "would_drop_below_minimum"
+    case appleReauthorizationRequired = "apple_reauthorization_required"
     // 422
     case drawInfeasible = "draw_infeasible"
     case insertionInfeasible = "insertion_infeasible"
@@ -47,7 +48,7 @@ enum ErrorCode: String, Sendable, CaseIterable {
         case .forbidden, .onboardingRequired, .accountSuspended: .forbidden
         case .notFound: .notFound
         case .groupNotOpen, .groupNotDrawn, .groupFull, .wishlistFull, .secretNameTaken,
-            .settingLocked, .alreadyMember, .organizerCannotLeave, .wouldDropBelowMinimum:
+            .settingLocked, .alreadyMember, .organizerCannotLeave, .wouldDropBelowMinimum, .appleReauthorizationRequired:
             .conflict
         case .drawInfeasible, .insertionInfeasible: .unprocessableContent
         case .rateLimited: .tooManyRequests

@@ -89,4 +89,10 @@ struct UserStore: Sendable {
             logger: logger
         ).decode(Row.self).collect().first.map(Self.decode)
     }
+
+    /// Deletes the user. Their identities, sessions, devices, memberships, wishlists, join
+    /// requests and Apple token go with them; groups they organize must have a new organizer first.
+    func delete(userID: UUID, on db: some QueryRunner) async throws {
+        _ = try await db.run("DELETE FROM users WHERE id = \(userID)", logger: logger).collect()
+    }
 }

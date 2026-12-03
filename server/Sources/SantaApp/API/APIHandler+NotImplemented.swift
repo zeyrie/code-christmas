@@ -5,12 +5,5 @@
 //  Created by Abilash S on 30/11/26.
 //
 
-import SantaAPI
-
-// Endpoints not built yet. Each returns `501 not_implemented` (plan S0).
-// Move a function into its own file when its segment implements it.
-extension APIHandler {
-    func deleteMe(_ input: Operations.DeleteMe.Input) async throws -> Operations.DeleteMe.Output {
-        throw APIError.notImplemented
-    }
-}
+// Every endpoint is built (plan S9). New ones that aren't yet go here, returning
+// `501 not_implemented` (plan S0); move a function into its own file when it's implemented.

@@ -19,12 +19,27 @@ public protocol AppleTokenExchanger: Sendable {
     func exchange(code: String, clientID: String) async throws -> String
 }
 
-/// Calls Apple's token endpoint with a client secret signed by the `.p8` key.
-struct AppleTokenClient: AppleTokenExchanger {
+/// What became of a revocation.
+public enum AppleRevocation: Sendable, Equatable {
+    case revoked
+    /// Apple says the token is no longer valid: there's nothing left to revoke.
+    case alreadyInvalid
+}
+
+/// Revokes an Apple refresh token, unlinking the app from the person's Apple ID (spec §3.3).
+public protocol AppleTokenRevoker: Sendable {
+    /// - Throws: When Apple can't be reached or refuses for another reason; try again later.
+    func revoke(refreshToken: String, clientID: String) async throws -> AppleRevocation
+}
+
+/// Calls Apple's token and revoke endpoints with a client secret signed by the `.p8` key.
+struct AppleTokenClient: AppleTokenExchanger, AppleTokenRevoker {
     let settings: AppleSettings
     let timeSource: any TimeSource
     /// Apple's token endpoint; tests point it at a local server.
     var tokenURL = ProviderRules.appleTokenURL
+    /// Apple's revoke endpoint; tests point it at a local server.
+    var revokeURL = ProviderRules.appleRevokeURL
 
     static let timeout: TimeAmount = .seconds(10)
     static let maximumBodySize = 64 * 1024
@@ -45,8 +60,34 @@ struct AppleTokenClient: AppleTokenExchanger {
         return try Self.refreshToken(from: Data(body.readableBytesView))
     }
 
-    /// Names in Apple's token request (Apple's "Generate and validate tokens").
+    func revoke(refreshToken: String, clientID: String) async throws -> AppleRevocation {
+        var request = HTTPClientRequest(url: revokeURL)
+        request.method = .POST
+        request.headers.add(name: "Content-Type", value: Field.formMediaType)
+        request.body = .bytes(ByteBuffer(string: Self.formBody([
+            Field.clientID: clientID,
+            Field.clientSecret: try await clientSecret(clientID: clientID),
+            Field.token: refreshToken,
+            Field.tokenTypeHint: Field.refreshToken,
+        ])))
+        let response = try await HTTPClient.shared.execute(request, timeout: Self.timeout)
+        let body = try await response.body.collect(upTo: Self.maximumBodySize)
+        if response.status == .ok { return .revoked }
+        struct ErrorBody: Decodable { let error: String }
+        if response.status == .badRequest,
+           (try? JSONDecoder().decode(ErrorBody.self, from: Data(body.readableBytesView)))?.error == Field.invalidGrant {
+            return .alreadyInvalid
+        }
+        throw AppleTokenError.rejected(status: Int(response.status.code))
+    }
+
+    /// Names in Apple's token and revoke requests (Apple's "Generate and validate tokens" and
+    /// "Revoke tokens").
     enum Field {
+        static let token = "token"
+        static let tokenTypeHint = "token_type_hint"
+        static let refreshToken = "refresh_token"
+        static let invalidGrant = "invalid_grant"
         static let formMediaType = "application/x-www-form-urlencoded"
         static let clientID = "client_id"
         static let clientSecret = "client_secret"

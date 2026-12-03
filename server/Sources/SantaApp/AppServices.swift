@@ -41,6 +41,8 @@ struct AppServices: Sendable {
     let notificationStore: NotificationStore
     let notifications: NotificationService
     let devices: Devices
+    let appleRevocations: AppleRevocations
+    let accountDeletion: AccountDeletion
 
     /// - Parameters:
     ///   - emailSender: Overrides the sender `config.email.sender` names; tests pass one that
@@ -177,6 +179,19 @@ struct AppServices: Sendable {
             requests: joinRequestStore, rateLimits: rateLimitStore, notifications: notificationQueue,
             maxMembers: config.limits.maxMembers, failedInviteLookups: config.limits.failedInviteLookups,
             timeSource: timeSource, logger: groupsLogger
+        )
+        let appleClient = apple.map { AppleTokenClient(settings: $0, timeSource: timeSource) }
+        let revocations = AppleRevocations(
+            postgres: postgres, store: appleTokenStore,
+            revoker: providerClients?.appleRevocations ?? appleClient,
+            fallbackClientID: apple?.bundleIDs.sorted().first, timeSource: timeSource, logger: accountsLogger
+        )
+        self.appleRevocations = revocations
+        self.accountDeletion = AccountDeletion(
+            postgres: postgres, users: userStore, identities: identityStore, appleTokens: appleTokenStore,
+            appleExchanger: providerClients?.appleTokens ?? appleClient, revocations: revocations, groups: groupStore,
+            memberships: membershipStore, draws: draws, notifications: notificationQueue, timeSource: timeSource,
+            logger: accountsLogger
         )
         self.wishlists = WishlistService(
             postgres: postgres, groupService: groupService, groups: groupStore, memberships: membershipStore,

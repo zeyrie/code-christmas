@@ -34,6 +34,7 @@ enum Database {
         CreateDraws(),
         CreateJoinRequests(),
         CreateNotifications(),
+        CreateAppleRevocations(),
     ]
 
     static func makeMigrations() async -> DatabaseMigrations {

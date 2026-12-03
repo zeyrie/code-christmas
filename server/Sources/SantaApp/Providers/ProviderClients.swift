@@ -10,9 +10,12 @@
 public struct ProviderClients: Sendable {
     public let keys: any KeysFetcher
     public let appleTokens: (any AppleTokenExchanger)?
+    /// Revokes Apple tokens on account deletion (spec §3.3).
+    public let appleRevocations: (any AppleTokenRevoker)?
 
-    public init(keys: any KeysFetcher, appleTokens: (any AppleTokenExchanger)?) {
+    public init(keys: any KeysFetcher, appleTokens: (any AppleTokenExchanger)?, appleRevocations: (any AppleTokenRevoker)? = nil) {
         self.keys = keys
         self.appleTokens = appleTokens
+        self.appleRevocations = appleRevocations
     }
 }

@@ -292,6 +292,25 @@ struct NotificationDeliveryTests {
         }
     }
 
+    @Test("An event nobody qualifies for is delivered to nobody; a pending request reaches the organizer")
+    func deliverDropped() async throws {
+        try await withAuthHarness { harness in
+            let party = try await harness.party(["Ann", "Bob", "Cy"])
+            try await harness.registerDevices(party)
+            _ = try await harness.draw(party)
+            _ = harness.notifications.take()
+            try await harness.services.notifications.deliver(.drawReset(groupID: party.uuid))
+            #expect(harness.pushes.messages.isEmpty)
+            #expect(harness.logs.entries(LogMessage.notificationDropped, from: .notifications).count == 1)
+
+            let dee = try await harness.requester("Dee", to: party)
+            try await harness.deliver()
+            #expect(harness.pushes.keys(to: party.ids("Ann")) == ["join_requested"])
+            #expect(harness.pushes.messages.first?.message.arguments == ["Dee", party.group.name])
+            _ = dee
+        }
+    }
+
     @Test("Each event has its message", arguments: [false, true])
     func messages(drawn: Bool) async throws {
         try await withAuthHarness { harness in
