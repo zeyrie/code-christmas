@@ -449,12 +449,14 @@ Authorization: Bearer {{olive}}
 HTTP 200
 [Asserts]
 jsonpath "$.isSecretName" == true
+# Generated names can contain a display name ("Dancing Penguin"), so the check is for
+# the name as a JSON string.
 jsonpath "$.gifteeName" matches /^[A-Z][a-z]+ [A-Z][a-z]+( [A-Z][a-z]+)?$/
 jsonpath "$.gifteeName" != "{{olive_secret}}"
-body not contains "Olive"
-body not contains "Bob"
-body not contains "Carol"
-body not contains "Dan"
+body not contains "\"Olive\""
+body not contains "\"Bob\""
+body not contains "\"Carol\""
+body not contains "\"Dan\""
 body not contains "{{olive_id}}"
 
 GET {{base}}/v1/groups/{{secret}}/assignment
@@ -462,12 +464,14 @@ Authorization: Bearer {{bob}}
 HTTP 200
 [Asserts]
 jsonpath "$.isSecretName" == true
+# Generated names can contain a display name ("Dancing Penguin"), so the check is for
+# the name as a JSON string.
 jsonpath "$.gifteeName" matches /^[A-Z][a-z]+ [A-Z][a-z]+( [A-Z][a-z]+)?$/
 jsonpath "$.gifteeName" != "{{bob_secret}}"
-body not contains "Olive"
-body not contains "Bob"
-body not contains "Carol"
-body not contains "Dan"
+body not contains "\"Olive\""
+body not contains "\"Bob\""
+body not contains "\"Carol\""
+body not contains "\"Dan\""
 body not contains "{{olive_id}}"
 
 GET {{base}}/v1/groups/{{secret}}/assignment
@@ -475,12 +479,14 @@ Authorization: Bearer {{carol}}
 HTTP 200
 [Asserts]
 jsonpath "$.isSecretName" == true
+# Generated names can contain a display name ("Dancing Penguin"), so the check is for
+# the name as a JSON string.
 jsonpath "$.gifteeName" matches /^[A-Z][a-z]+ [A-Z][a-z]+( [A-Z][a-z]+)?$/
 jsonpath "$.gifteeName" != "{{carol_secret}}"
-body not contains "Olive"
-body not contains "Bob"
-body not contains "Carol"
-body not contains "Dan"
+body not contains "\"Olive\""
+body not contains "\"Bob\""
+body not contains "\"Carol\""
+body not contains "\"Dan\""
 body not contains "{{olive_id}}"
 
 GET {{base}}/v1/groups/{{secret}}/assignment
@@ -488,12 +494,14 @@ Authorization: Bearer {{dan}}
 HTTP 200
 [Asserts]
 jsonpath "$.isSecretName" == true
+# Generated names can contain a display name ("Dancing Penguin"), so the check is for
+# the name as a JSON string.
 jsonpath "$.gifteeName" matches /^[A-Z][a-z]+ [A-Z][a-z]+( [A-Z][a-z]+)?$/
 jsonpath "$.gifteeName" != "{{dan_secret}}"
-body not contains "Olive"
-body not contains "Bob"
-body not contains "Carol"
-body not contains "Dan"
+body not contains "\"Olive\""
+body not contains "\"Bob\""
+body not contains "\"Carol\""
+body not contains "\"Dan\""
 body not contains "{{olive_id}}"
 
 DELETE {{base}}/v1/groups/{{secret}}
