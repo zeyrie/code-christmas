@@ -13,8 +13,4 @@ extension APIHandler {
     func deleteMe(_ input: Operations.DeleteMe.Input) async throws -> Operations.DeleteMe.Output {
         throw APIError.notImplemented
     }
-
-    func registerDevice(_ input: Operations.RegisterDevice.Input) async throws -> Operations.RegisterDevice.Output {
-        throw APIError.notImplemented
-    }
 }

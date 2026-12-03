@@ -7,6 +7,7 @@
 
 import Logging
 import PostgresNIO
+import PushClient
 import SMTPClient
 
 /// Everything handlers and middleware use, built once at startup.
@@ -36,20 +37,28 @@ struct AppServices: Sendable {
     let drawStore: DrawStore
     let joinRequestStore: JoinRequestStore
     let draws: DrawService
+    let deviceStore: DeviceStore
+    let notificationStore: NotificationStore
+    let notifications: NotificationService
+    let devices: Devices
 
     /// - Parameters:
     ///   - emailSender: Overrides the sender `config.email.sender` names; tests pass one that
     ///     captures emails.
     ///   - providerClients: Overrides the clients that call Apple and Google; tests pass fakes.
+    ///   - notificationQueue: Where notification events go: the job queue, or a test's recorder.
+    ///   - pushSender: Overrides the sender the push settings make; tests pass one that captures.
     /// - Throws: `ConfigurationError` if a key is missing or invalid, the email sender is
-    ///   unknown, or Apple is partly configured.
+    ///   unknown, or Apple or push is partly configured.
     init(
         config: AppConfig,
         postgres: PostgresClient,
         timeSource: any TimeSource,
         logs: Logs,
+        notificationQueue: any NotificationEventQueue,
         emailSender: (any EmailSender)? = nil,
-        providerClients: ProviderClients? = nil
+        providerClients: ProviderClients? = nil,
+        pushSender: (any PushSender)? = nil
     ) async throws {
         let key = try SigningKey(configured: config.auth.signingKey)
         let codeKey = try EmailCodeKey(configured: config.auth.emailCodeKey)
@@ -130,35 +139,61 @@ struct AppServices: Sendable {
         let membershipStore = MembershipStore(logger: database)
         let wishlistStore = WishlistStore(logger: database)
         let rateLimitStore = RateLimitStore(logger: database)
+        let push = try PushSettings(config.push)
+        let notificationsLogger = logs.logger(.notifications)
+        let drawStore = DrawStore(logger: database)
+        let joinRequestStore = JoinRequestStore(logger: database)
+        let deviceStore = DeviceStore(logger: database)
+        let notificationStore = NotificationStore(logger: database)
+        let notifications = NotificationService(
+            postgres: postgres, store: notificationStore, memberships: membershipStore, draws: drawStore, devices: deviceStore,
+            push: pushSender ?? Self.pushSender(push, logger: notificationsLogger),
+            email: emailSender ?? configuredSender, queue: notificationQueue, timeSource: timeSource, logger: notificationsLogger
+        )
+        self.deviceStore = deviceStore
+        self.notificationStore = notificationStore
+        self.notifications = notifications
+        self.devices = Devices(postgres: postgres, store: deviceStore, timeSource: timeSource, logger: notificationsLogger)
         let groupService = GroupService(
-            postgres: postgres, groups: groupStore, memberships: membershipStore, timeSource: timeSource,
-            logger: groupsLogger
+            postgres: postgres, groups: groupStore, memberships: membershipStore, notifications: notificationQueue,
+            timeSource: timeSource, logger: groupsLogger
         )
         self.groupStore = groupStore
         self.membershipStore = membershipStore
         self.wishlistStore = wishlistStore
         self.rateLimitStore = rateLimitStore
         self.groups = groupService
-        let drawStore = DrawStore(logger: database)
-        let joinRequestStore = JoinRequestStore(logger: database)
         let draws = DrawService(
             postgres: postgres, groupService: groupService, groups: groupStore, memberships: membershipStore,
-            draws: drawStore, wishlists: wishlistStore, requests: joinRequestStore, maxMembers: config.limits.maxMembers,
-            maxExclusions: config.limits.maxExclusions, timeSource: timeSource, logger: groupsLogger
+            draws: drawStore, wishlists: wishlistStore, requests: joinRequestStore, notifications: notificationQueue,
+            maxMembers: config.limits.maxMembers, maxExclusions: config.limits.maxExclusions, timeSource: timeSource,
+            logger: groupsLogger
         )
         self.drawStore = drawStore
         self.joinRequestStore = joinRequestStore
         self.draws = draws
         self.members = MemberService(
             postgres: postgres, groupService: groupService, draws: draws, groups: groupStore, memberships: membershipStore,
-            requests: joinRequestStore, rateLimits: rateLimitStore, maxMembers: config.limits.maxMembers,
-            failedInviteLookups: config.limits.failedInviteLookups, timeSource: timeSource, logger: groupsLogger
+            requests: joinRequestStore, rateLimits: rateLimitStore, notifications: notificationQueue,
+            maxMembers: config.limits.maxMembers, failedInviteLookups: config.limits.failedInviteLookups,
+            timeSource: timeSource, logger: groupsLogger
         )
         self.wishlists = WishlistService(
             postgres: postgres, groupService: groupService, groups: groupStore, memberships: membershipStore,
-            wishlists: wishlistStore, timeSource: timeSource, logger: groupsLogger
+            wishlists: wishlistStore, notifications: notificationQueue, notices: notifications, timeSource: timeSource,
+            logger: groupsLogger
         )
 
+    }
+
+    /// APNs and FCM as configured, or the log when neither is.
+    static func pushSender(_ settings: PushSettings, logger: Logger) -> any PushSender {
+        guard settings.isConfigured else { return LogPushSender(logger: logger) }
+        return LivePushSender(
+            apns: settings.apns.map { APNsClient(configuration: $0) },
+            fcm: settings.fcm.map { FCMClient(configuration: $0) },
+            logger: logger
+        )
     }
 
     /// The sender `EMAIL_SENDER` names.

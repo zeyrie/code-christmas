@@ -8,6 +8,7 @@
 import Crypto
 import Foundation
 import Logging
+import PushClient
 import SMTPClient
 
 /// The Ed25519 key that signs access tokens, and its key ID.
@@ -46,6 +47,12 @@ public enum ConfigurationError: Error, Equatable, CustomStringConvertible {
     case invalidApplePrivateKey
     /// The `EMAIL_SENDER` value that isn't a known sender.
     case unknownEmailSender(String)
+    /// Some APNs settings are set and these aren't.
+    case incompleteAPNsConfiguration(missing: [String])
+    case invalidAPNsPrivateKey
+    /// The `PUSH_APNS_ENVIRONMENT` value that isn't one.
+    case invalidAPNsEnvironment(String)
+    case invalidFCMServiceAccount
     case missingSMTPHost
     /// The `SMTP_SECURITY` value that isn't one.
     case invalidSMTPSecurity(String)
@@ -72,6 +79,15 @@ public enum ConfigurationError: Error, Equatable, CustomStringConvertible {
         case .unknownEmailSender(let value):
             "EMAIL_SENDER '\(value)' is not a known sender. Senders: "
                 + EmailSenderKind.allCases.map(\.rawValue).joined(separator: ", ") + "."
+        case .incompleteAPNsConfiguration(let missing):
+            "APNs is partly configured: set " + missing.joined(separator: ", ") + ", or none of the PUSH_APNS_ settings to leave it off."
+        case .invalidAPNsPrivateKey:
+            "PUSH_APNS_PRIVATE_KEY must be the .p8 key's PEM (a P-256 private key). Newlines may be written as \\n."
+        case .invalidAPNsEnvironment(let value):
+            "PUSH_APNS_ENVIRONMENT '\(value)' is not one of: "
+                + APNsConfiguration.Environment.allCases.map(\.rawValue).joined(separator: ", ") + "."
+        case .invalidFCMServiceAccount:
+            "PUSH_FCM_SERVICE_ACCOUNT must be the JSON of a Firebase service account key file."
         case .missingSMTPHost:
             "EMAIL_SENDER is smtp but SMTP_HOST is not set."
         case .invalidSMTPSecurity(let value):

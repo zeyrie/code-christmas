@@ -43,6 +43,9 @@ let package = Package(
         .package(url: "https://github.com/vapor/jwt-kit.git", from: "5.9.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", from: "4.0.0"),
         .package(url: "https://github.com/swift-server/async-http-client.git", from: "1.37.0"),
+        // Background jobs (spec §9): a persistent queue in Postgres, with retries and delays.
+        .package(url: "https://github.com/hummingbird-project/swift-jobs.git", from: "1.4.0"),
+        .package(url: "https://github.com/hummingbird-project/swift-jobs-postgres.git", from: "1.5.0"),
         // Test-only: reads api/openapi.yaml to check the server against the contract.
         .package(url: "https://github.com/jpsim/Yams.git", from: "6.0.0"),
     ],
@@ -75,6 +78,18 @@ let package = Package(
             ],
             swiftSettings: swiftSettings
         ),
+        // Sending push notifications through APNs and FCM, with their token signing. Self-
+        // contained, on AsyncHTTPClient and JWTKit only, so it can become a package of its own.
+        .target(
+            name: "PushClient",
+            dependencies: [
+                .product(name: "AsyncHTTPClient", package: "async-http-client"),
+                .product(name: "JWTKit", package: "jwt-kit"),
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+            ],
+            swiftSettings: swiftSettings
+        ),
         // The application: configuration, routing, errors, database, migrations.
         .target(
             name: "SantaApp",
@@ -82,6 +97,9 @@ let package = Package(
                 "SantaAPI",
                 "SMTPClient",
                 "DrawEngine",
+                "PushClient",
+                .product(name: "Jobs", package: "swift-jobs"),
+                .product(name: "JobsPostgres", package: "swift-jobs-postgres"),
                 .product(name: "Hummingbird", package: "hummingbird"),
                 .product(name: "PostgresNIO", package: "postgres-nio"),
                 .product(name: "PostgresMigrations", package: "postgres-migrations"),
@@ -119,6 +137,8 @@ let package = Package(
                 "SantaApp",
                 "SantaAPI",
                 "SMTPClient",
+                "PushClient",
+                .product(name: "Jobs", package: "swift-jobs"),
                 .product(name: "Hummingbird", package: "hummingbird"),
                 .product(name: "HummingbirdTesting", package: "hummingbird"),
                 .product(name: "PostgresNIO", package: "postgres-nio"),
@@ -131,6 +151,20 @@ let package = Package(
                 .product(name: "OpenAPIRuntime", package: "swift-openapi-runtime"),
                 .product(name: "PostgresMigrations", package: "postgres-migrations"),
                 .product(name: "Yams", package: "Yams"),
+            ],
+            // Read by path in tests, not bundled.
+            exclude: ["Fixtures"],
+            swiftSettings: swiftSettings
+        ),
+        .testTarget(
+            name: "PushClientTests",
+            dependencies: [
+                "PushClient",
+                .product(name: "AsyncHTTPClient", package: "async-http-client"),
+                .product(name: "JWTKit", package: "jwt-kit"),
+                .product(name: "Hummingbird", package: "hummingbird"),
+                .product(name: "HummingbirdTesting", package: "hummingbird"),
+                .product(name: "NIOCore", package: "swift-nio"),
             ],
             // Read by path in tests, not bundled.
             exclude: ["Fixtures"],

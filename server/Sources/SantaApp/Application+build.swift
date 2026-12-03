@@ -7,6 +7,8 @@
 
 import Foundation
 public import Hummingbird
+import Jobs
+import JobsPostgres
 import Logging
 import OpenAPIHummingbird
 import PostgresMigrations
@@ -33,6 +35,27 @@ public func buildApplication(
     emailSender: (any EmailSender)? = nil,
     providerClients: ProviderClients? = nil
 ) async throws -> some ApplicationProtocol {
+    try await buildApplication(
+        config: config, timeSource: timeSource, logHandlers: logHandlers, emailSender: emailSender,
+        providerClients: providerClients, notificationQueue: nil, pushSender: nil
+    )
+}
+
+/// `buildApplication`, with the notification queue and push sender tests replace.
+///
+/// - Parameters:
+///   - notificationQueue: Overrides the Postgres job queue notifications go to; tests pass one
+///     that records them.
+///   - pushSender: Overrides the sender the push settings make; tests pass one that captures.
+func buildApplication(
+    config: AppConfig,
+    timeSource: any TimeSource = SystemTimeSource(),
+    logHandlers: Logs.HandlerFactory? = nil,
+    emailSender: (any EmailSender)? = nil,
+    providerClients: ProviderClients? = nil,
+    notificationQueue: (any NotificationEventQueue)?,
+    pushSender: (any PushSender)?
+) async throws -> some ApplicationProtocol {
     let logs = try Logs(
         defaultLevel: config.logLevel,
         componentLevels: config.logComponentLevels,
@@ -44,10 +67,24 @@ public func buildApplication(
 
     let postgres = Database.makeClient(config: config.postgres, logger: databaseLogger)
     let migrations = await Database.makeMigrations()
+    // Notifications are delivered by background jobs in Postgres (spec §9). The job queue's
+    // tables join the server's migrations.
+    let notificationsLogger = logs.logger(.notifications)
+    var jobQueue: JobQueue<PostgresJobQueue>?
+    if notificationQueue == nil {
+        jobQueue = JobQueue(
+            await PostgresJobQueue(client: postgres, migrations: migrations, logger: notificationsLogger),
+            logger: notificationsLogger
+        )
+    }
     let services = try await AppServices(
-        config: config, postgres: postgres, timeSource: timeSource, logs: logs, emailSender: emailSender,
-        providerClients: providerClients
+        config: config, postgres: postgres, timeSource: timeSource, logs: logs,
+        notificationQueue: notificationQueue ?? JobsNotificationQueue(queue: jobQueue!, logger: notificationsLogger),
+        emailSender: emailSender, providerClients: providerClients, pushSender: pushSender
     )
+    jobQueue?.registerJob(parameters: NotificationJob.self) { [notifications = services.notifications] job, _ in
+        try await notifications.deliver(job.event)
+    }
 
     let httpLogger = logs.logger(.http)
     let router = Router(context: AppRequestContext.self)
@@ -77,7 +114,7 @@ public func buildApplication(
         // middleware runs.
         responder: HeadResponder(router.buildResponder()),
         configuration: .init(address: .hostname(config.http.host, port: config.http.port)),
-        services: [postgres],
+        services: [postgres] + (jobQueue.map { [$0.processor()] } ?? []),
         logger: serverLogger
     )
     app.beforeServerStarts { [databaseLogger] in
@@ -92,6 +129,9 @@ public func buildApplication(
             serverLogger.warning(LogMessage.smtpUnencrypted)
         case .smtp: break
         }
+    }
+    if pushSender == nil, !(try PushSettings(config.push)).isConfigured {
+        serverLogger.warning(LogMessage.pushNotConfigured)
     }
     let unconfigured = [
         services.providerSignIn.apple == nil ? Components.Schemas.AuthProvider.apple.rawValue : nil,

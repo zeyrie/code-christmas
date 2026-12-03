@@ -21,6 +21,7 @@ struct DrawService: Sendable {
     let draws: DrawStore
     let wishlists: WishlistStore
     let requests: JoinRequestStore
+    let notifications: any NotificationEventQueue
     let maxMembers: Int
     let maxExclusions: Int
     let timeSource: any TimeSource
@@ -117,6 +118,7 @@ struct DrawService: Sendable {
         }
         // Who gives to whom is never logged.
         logger.info(LogMessage.groupDrawn, metadata: [LogKey.groupID: .string(groupID.wire), LogKey.count: "\(count)"])
+        await notifications.enqueue(.drawCompleted(groupID: groupID), at: nil)
         return GroupResponses.group(try await groupService.member(of: groupID, userID: userID))
     }
 
@@ -125,13 +127,14 @@ struct DrawService: Sendable {
     ///
     /// - Throws: `APIError(.groupNotDrawn)` for an open group.
     func reset(_ groupID: UUID, by userID: UUID) async throws -> Components.Schemas.Group {
-        try await postgres.withTransaction(logger: logger) { connection in
+        let converted = try await postgres.withTransaction(logger: logger) { connection in
             let group = try await groupService.lockForOrganizer(groupID, userID: userID, on: connection)
             guard group.state == .drawn else { throw APIError(.groupNotDrawn) }
             try await reopen(groupID, on: connection)
-            try await convertPendingRequests(groupID, on: connection)
+            return try await convertPendingRequests(groupID, on: connection)
         }
         logger.info(LogMessage.drawReset, metadata: [LogKey.groupID: .string(groupID.wire)])
+        await notifications.enqueue([.drawReset(groupID: groupID)] + converted.map { .joinApproved(groupID: groupID, requesterID: $0) })
         return GroupResponses.group(try await groupService.member(of: groupID, userID: userID))
     }
 
@@ -147,16 +150,21 @@ struct DrawService: Sendable {
     /// Turns pending join requests into memberships, oldest first, while there's room under
     /// `maxMembers`; the rest stay pending for the organizer (spec §5.4 step 4). Call with
     /// the group locked and open.
-    func convertPendingRequests(_ groupID: UUID, on connection: PostgresConnection) async throws {
+    ///
+    /// - Returns: Who became a member, to be told their request was approved.
+    func convertPendingRequests(_ groupID: UUID, on connection: PostgresConnection) async throws -> [UUID] {
         let now = timeSource.now
         var members = try await memberships.count(groupID: groupID, on: connection)
+        var converted: [UUID] = []
         for request in try await requests.list(groupID: groupID, on: connection) where members < maxMembers {
             try await memberships.insert(
                 groupID: groupID, userID: request.userID, role: .member, secretName: request.secretName, joinedAt: now, on: connection
             )
             _ = try await requests.delete(groupID: groupID, userID: request.userID, on: connection)
+            converted.append(request.userID)
             members += 1
         }
+        return converted
     }
 
     // MARK: Repair
@@ -165,9 +173,10 @@ struct DrawService: Sendable {
     /// X → Y when that's allowed, otherwise everyone is redrawn; if no valid draw is left, the
     /// group reopens. Call with the group locked, before deleting the membership.
     ///
-    /// - Returns: Whether the group reopened, so pending requests can then become members.
+    /// - Returns: What changed, for the notifications; `.reopened` means pending requests can
+    ///   now become members.
     /// - Throws: `APIError(.wouldDropBelowMinimum)` when fewer than 3 would remain.
-    func repair(_ groupID: UUID, removing leaverID: UUID, on connection: PostgresConnection) async throws -> Bool {
+    func repair(_ groupID: UUID, removing leaverID: UUID, on connection: PostgresConnection) async throws -> RepairChange {
         let members = try await memberships.memberIDs(groupID: groupID, on: connection)
         let exclusions = try await draws.exclusions(groupID: groupID, on: connection)
         let remaining = Self.graph(
@@ -178,22 +187,45 @@ struct DrawService: Sendable {
         let current = try! Assignments(gifteeBySanta: try await draws.assignments(groupID: groupID, on: connection))
         let outcome = try! DrawEngine.repair(removing: leaverID, from: current, graph: remaining)
         let assignments: Assignments<UUID>
-        let how: String
+        let change: RepairChange
         switch outcome {
         case .belowMinimum:
             throw APIError(.wouldDropBelowMinimum)
-        case .closedGap(let closed, _, _):
-            (assignments, how) = (closed, RepairLog.closedGap)
+        case .closedGap(let closed, let santa, let giftee):
+            (assignments, change) = (closed, .closedGap(santa: santa, giftee: giftee))
         case .redrawn(let redrawn):
-            (assignments, how) = (redrawn, RepairLog.redrawn)
+            (assignments, change) = (redrawn, .redrawn)
         case .infeasible:
             try await reopen(groupID, on: connection)
             logger.notice(LogMessage.drawRepaired, metadata: [LogKey.groupID: .string(groupID.wire), LogKey.outcome: .string(RepairLog.reopened)])
-            return true
+            return .reopened
         }
         try await draws.replaceAssignments(groupID: groupID, giftees: assignments.gifteeBySanta, at: timeSource.now, on: connection)
-        logger.info(LogMessage.drawRepaired, metadata: [LogKey.groupID: .string(groupID.wire), LogKey.outcome: .string(how)])
-        return false
+        logger.info(LogMessage.drawRepaired, metadata: [
+            LogKey.groupID: .string(groupID.wire), LogKey.outcome: .string(change == .redrawn ? RepairLog.redrawn : RepairLog.closedGap),
+        ])
+        return change
+    }
+
+    /// What a member leaving did to the draw.
+    enum RepairChange: Sendable, Equatable {
+        /// The group wasn't drawn.
+        case none
+        /// X → leaver → Y became X → Y.
+        case closedGap(santa: UUID, giftee: UUID)
+        case redrawn
+        /// No valid draw was left: the group is open again.
+        case reopened
+
+        /// Who is told (spec §9): X and Y after a closed gap, everyone after a redraw or reset.
+        func events(in groupID: UUID) -> [NotificationEvent] {
+            switch self {
+            case .none: []
+            case .closedGap(let santa, let giftee): [.gifteeChanged(groupID: groupID, santaID: santa), .santaChanged(groupID: groupID, gifteeID: giftee)]
+            case .redrawn: [.redrawn(groupID: groupID)]
+            case .reopened: [.drawReset(groupID: groupID)]
+            }
+        }
     }
 
     /// How a repair went, for the log.
@@ -223,6 +255,7 @@ struct DrawService: Sendable {
             guard try await requests.delete(groupID: groupID, userID: requesterID, on: connection) else { throw APIError(.notFound) }
         }
         logger.info(LogMessage.joinRequestDeclined, metadata: [LogKey.groupID: .string(groupID.wire)])
+        await notifications.enqueue(.joinDeclined(groupID: groupID, requesterID: requesterID), at: nil)
     }
 
     /// `POST /groups/{id}/join-requests/{userId}/approve` (organizer, spec §5.4). In a drawn
@@ -241,7 +274,7 @@ struct DrawService: Sendable {
         by userID: UUID
     ) async throws -> Components.Schemas.Group {
         let now = timeSource.now
-        try await postgres.withTransaction(logger: logger) { connection in
+        let events = try await postgres.withTransaction(logger: logger) { connection -> [NotificationEvent] in
             let group = try await groupService.lockForOrganizer(groupID, userID: userID, on: connection)
             guard let pending = try await requests.list(groupID: groupID, on: connection).first(where: { $0.userID == requesterID }) else {
                 throw APIError(.notFound)
@@ -259,21 +292,26 @@ struct DrawService: Sendable {
             )
             _ = try await requests.delete(groupID: groupID, userID: requesterID, on: connection)
             if !added.isEmpty { try await draws.addExclusions(groupID: groupID, added, on: connection) }
-            guard group.state == .drawn, let mode = request.mode else { return }
+            let approved = NotificationEvent.joinApproved(groupID: groupID, requesterID: requesterID)
+            guard group.state == .drawn, let mode = request.mode else { return [approved] }
 
             let graph = Self.graph(members: members + [requesterID], exclusions: Array(Set(existing).union(added)))
             let giftees: [UUID: UUID]
+            let changes: [NotificationEvent]
             switch mode {
             case .insert:
                 // Every member of a drawn group has an assignment that fits the current exclusions.
                 let current = try! Assignments(gifteeBySanta: try await draws.assignments(groupID: groupID, on: connection))
+                let insertion: Insertion<UUID>
                 do {
-                    giftees = try DrawEngine.insert(requesterID, into: current, graph: graph).assignments.gifteeBySanta
+                    insertion = try DrawEngine.insert(requesterID, into: current, graph: graph)
                 } catch {
                     // The graph and assignments come from the same locked group, so the only
                     // possible failure is that nobody can take the newcomer.
                     throw APIError(.insertionInfeasible)
                 }
+                giftees = insertion.assignments.gifteeBySanta
+                changes = [.gifteeChanged(groupID: groupID, santaID: insertion.santa), .santaChanged(groupID: groupID, gifteeID: insertion.giftee)]
             case .redraw:
                 do throws(DrawFailure<UUID>) {
                     giftees = try DrawEngine.draw(graph).gifteeBySanta
@@ -282,12 +320,15 @@ struct DrawService: Sendable {
                     case .infeasible(let problems): throw APIError(.drawInfeasible, drawProblems: problems.map(Self.problem))
                     }
                 }
+                changes = [.redrawn(groupID: groupID)]
             }
             try await draws.replaceAssignments(groupID: groupID, giftees: giftees, at: now, on: connection)
+            return [approved] + changes
         }
         logger.info(LogMessage.joinRequestApproved, metadata: [
             LogKey.groupID: .string(groupID.wire), LogKey.mode: .string(request.mode?.rawValue ?? ""),
         ])
+        await notifications.enqueue(events)
         return GroupResponses.group(try await groupService.member(of: groupID, userID: userID))
     }
 

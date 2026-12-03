@@ -18,6 +18,8 @@ struct WishlistService: Sendable {
     let groups: GroupStore
     let memberships: MembershipStore
     let wishlists: WishlistStore
+    let notifications: any NotificationEventQueue
+    let notices: NotificationService
     let timeSource: any TimeSource
     let logger: Logger
 
@@ -54,6 +56,7 @@ struct WishlistService: Sendable {
         logger.info(LogMessage.wishlistItemAdded, metadata: [
             LogKey.groupID: .string(groupID.wire), LogKey.itemID: .string(item.id.wire),
         ])
+        try await notices.wishlistChanged(groupID: groupID, gifteeID: userID)
         return GroupResponses.item(item)
     }
 
@@ -75,6 +78,7 @@ struct WishlistService: Sendable {
         logger.info(LogMessage.wishlistItemReplaced, metadata: [
             LogKey.groupID: .string(groupID.wire), LogKey.itemID: .string(itemID.wire),
         ])
+        try await notices.wishlistChanged(groupID: groupID, gifteeID: userID)
         return GroupResponses.item(item)
     }
 
@@ -89,11 +93,11 @@ struct WishlistService: Sendable {
         logger.info(LogMessage.wishlistItemDeleted, metadata: [
             LogKey.groupID: .string(groupID.wire), LogKey.itemID: .string(itemID.wire),
         ])
+        try await notices.wishlistChanged(groupID: groupID, gifteeID: userID)
     }
 
     /// `POST /groups/{id}/wishlist-reminders` (spec §5.3): reminds every member without a
     /// wishlist, without telling the organizer who or how many. At most once a day per group.
-    /// The push itself is sent by plan S8; until then the request is recorded and logged.
     ///
     /// - Throws: `APIError(.rateLimited)` with `Retry-After` within a day of the last reminder.
     func remind(_ groupID: UUID, by userID: UUID) async throws {
@@ -112,5 +116,6 @@ struct WishlistService: Sendable {
         logger.info(LogMessage.wishlistReminderSent, metadata: [
             LogKey.groupID: .string(groupID.wire), LogKey.count: "\(recipients)",
         ])
+        await notifications.enqueue(.wishlistReminder(groupID: groupID), at: nil)
     }
 }

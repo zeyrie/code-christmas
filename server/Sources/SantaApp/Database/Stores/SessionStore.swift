@@ -131,18 +131,29 @@ struct SessionStore: Sendable {
         return sessionID
     }
 
-    /// Revokes one session. An already revoked session keeps its original revocation time.
+    /// Revokes one session, and deletes its push token (spec §9). An already revoked session
+    /// keeps its original revocation time.
     func revoke(sessionID: UUID, at now: Date, on db: some QueryRunner) async throws {
         _ = try await db.run(
-            "UPDATE sessions SET revoked_at = \(now) WHERE id = \(sessionID) AND revoked_at IS NULL",
+            """
+            WITH revoked AS (
+                UPDATE sessions SET revoked_at = \(now) WHERE id = \(sessionID) AND revoked_at IS NULL RETURNING id
+            )
+            DELETE FROM devices WHERE session_id = \(sessionID)
+            """,
             logger: logger
         ).collect()
     }
 
-    /// Revokes every open session of a user.
+    /// Revokes every open session of a user, and deletes their push tokens.
     func revokeAll(userID: UUID, at now: Date, on db: some QueryRunner) async throws {
         _ = try await db.run(
-            "UPDATE sessions SET revoked_at = \(now) WHERE user_id = \(userID) AND revoked_at IS NULL",
+            """
+            WITH revoked AS (
+                UPDATE sessions SET revoked_at = \(now) WHERE user_id = \(userID) AND revoked_at IS NULL RETURNING id
+            )
+            DELETE FROM devices WHERE user_id = \(userID)
+            """,
             logger: logger
         ).collect()
     }

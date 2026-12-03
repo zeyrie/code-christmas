@@ -20,6 +20,7 @@ struct MemberService: Sendable {
     let memberships: MembershipStore
     let requests: JoinRequestStore
     let rateLimits: RateLimitStore
+    let notifications: any NotificationEventQueue
     let maxMembers: Int
     let failedInviteLookups: Int
     let timeSource: any TimeSource
@@ -70,7 +71,8 @@ struct MemberService: Sendable {
     func join(code typed: String, secretName raw: String?, userID: UUID) async throws -> JoinOutcome {
         let now = timeSource.now
         try await checkLookupLimit(for: userID, now: now)
-        let result: (groupID: UUID, joined: Bool)? = try await postgres.withTransaction(logger: logger) { connection in
+        // `requested` is false when a pending request was simply asked for again.
+        let result: (groupID: UUID, joined: Bool, requested: Bool)? = try await postgres.withTransaction(logger: logger) { connection in
             // Locked, so concurrent joins can't overfill the group, take the same secret name,
             // or race the organizer.
             guard let code = InviteCode.normalize(typed), let group = try await groups.lock(inviteCode: code, on: connection) else {
@@ -80,7 +82,7 @@ struct MemberService: Sendable {
             if try await memberships.find(groupID: groupID, userID: userID, on: connection) != nil {
                 throw APIError(.alreadyMember)
             }
-            if try await requests.exists(groupID: groupID, userID: userID, on: connection) { return (groupID, false) }
+            if try await requests.exists(groupID: groupID, userID: userID, on: connection) { return (groupID, false, false) }
             var errors = FieldErrors()
             var secretName = GroupValidation.secretName(
                 raw, groupUsesSecretNames: group.secretNames, field: GroupField.secretName, into: &errors
@@ -95,22 +97,26 @@ struct MemberService: Sendable {
             }
             if group.state == .drawn {
                 try await requests.insert(groupID: groupID, userID: userID, secretName: secretName, at: now, on: connection)
-                return (groupID, false)
+                return (groupID, false, true)
             }
             try await memberships.insert(
                 groupID: groupID, userID: userID, role: .member, secretName: secretName, joinedAt: now, on: connection
             )
-            return (groupID, true)
+            return (groupID, true, false)
         }
         guard let result else {
             try await recordFailedLookup(for: userID, now: now)
             throw APIError(.notFound)
         }
         guard result.joined else {
-            logger.info(LogMessage.joinRequested, metadata: [LogKey.groupID: .string(result.groupID.wire)])
+            if result.requested {
+                logger.info(LogMessage.joinRequested, metadata: [LogKey.groupID: .string(result.groupID.wire)])
+                await notifications.enqueue(.joinRequested(groupID: result.groupID, requesterID: userID), at: nil)
+            }
             return .pending
         }
         logger.info(LogMessage.memberJoined, metadata: [LogKey.groupID: .string(result.groupID.wire)])
+        await notifications.enqueue(.memberJoined(groupID: result.groupID, memberID: userID), at: nil)
         return .joined(GroupResponses.group(try await groupService.member(of: result.groupID, userID: userID)))
     }
 
@@ -162,7 +168,7 @@ struct MemberService: Sendable {
     ///   `.wouldDropBelowMinimum` when a drawn group would keep fewer than 3.
     func remove(_ targetID: UUID, from groupID: UUID, by userID: UUID) async throws {
         let leaving = targetID == userID
-        try await postgres.withTransaction(logger: logger) { connection in
+        let events = try await postgres.withTransaction(logger: logger) { connection -> [NotificationEvent] in
             let (group, me) = try await groupService.lockForMember(groupID, userID: userID, on: connection)
             if leaving {
                 guard me.role != .organizer else { throw APIError(.organizerCannotLeave) }
@@ -172,11 +178,19 @@ struct MemberService: Sendable {
             guard try await memberships.find(groupID: groupID, userID: targetID, on: connection) != nil else {
                 throw APIError(.notFound)
             }
-            let reopened = group.state == .drawn ? try await draws.repair(groupID, removing: targetID, on: connection) : false
+            let repair = group.state == .drawn ? try await draws.repair(groupID, removing: targetID, on: connection) : .none
             try await memberships.delete(groupID: groupID, userID: targetID, on: connection)
+            var events = repair.events(in: groupID)
             // A repair that found no valid draw reopened the group: pending requests become members.
-            if reopened { try await draws.convertPendingRequests(groupID, on: connection) }
+            if repair == .reopened {
+                events += try await draws.convertPendingRequests(groupID, on: connection).map {
+                    .joinApproved(groupID: groupID, requesterID: $0)
+                }
+            }
+            if !leaving { events.append(.removed(groupID: groupID, memberID: targetID)) }
+            return events
         }
+        await notifications.enqueue(events)
         logger.info(leaving ? LogMessage.memberLeft : LogMessage.memberRemoved, metadata: [
             LogKey.groupID: .string(groupID.wire), LogKey.targetUserID: .string(targetID.wire),
         ])

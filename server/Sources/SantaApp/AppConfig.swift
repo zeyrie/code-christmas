@@ -7,6 +7,7 @@
 
 public import Configuration
 public import Logging
+import PushClient
 import SMTPClient
 
 /// Server configuration, read once at startup.
@@ -64,6 +65,21 @@ public struct AppConfig: Sendable {
         public var keyID: String?
         /// The `.p8` key's PEM. Newlines may be written as `\n`.
         public var privateKey: String?
+    }
+
+    /// Push notifications (spec §9). Each service is on only when all its settings are set;
+    /// without either, notifications are written to the log.
+    public struct Push: Sendable {
+        public var apnsTeamID: String?
+        public var apnsKeyID: String?
+        /// The APNs `.p8` key's PEM. Newlines may be written as `\n`.
+        public var apnsPrivateKey: String?
+        /// The iOS app's bundle ID.
+        public var apnsTopic: String?
+        /// `production` (the default) or `sandbox`, for development builds of the app.
+        public var apnsEnvironment: String
+        /// The Firebase service account key file's JSON.
+        public var fcmServiceAccount: String?
     }
 
     /// Sending email (spec §11).
@@ -149,6 +165,16 @@ public struct AppConfig: Sendable {
             static let sender: ConfigKey = "sender"
             static let fromAddress: ConfigKey = "fromAddress"
             static let fromName: ConfigKey = "fromName"
+        }
+
+        enum Push {
+            static let scope: ConfigKey = "push"
+            static let apnsTeamID: ConfigKey = "apnsTeamId"
+            static let apnsKeyID: ConfigKey = "apnsKeyId"
+            static let apnsPrivateKey: ConfigKey = "apnsPrivateKey"
+            static let apnsTopic: ConfigKey = "apnsTopic"
+            static let apnsEnvironment: ConfigKey = "apnsEnvironment"
+            static let fcmServiceAccount: ConfigKey = "fcmServiceAccount"
         }
 
         enum SMTP {
@@ -250,6 +276,7 @@ public struct AppConfig: Sendable {
     public var postgres: Postgres
     public var auth: Auth
     public var email: Email
+    public var push: Push
     public var google: Google
     public var apple: Apple
     public var terms: Terms
@@ -300,6 +327,16 @@ public struct AppConfig: Sendable {
             fromAddress: email.string(forKey: Key.Email.fromAddress, default: Default.Email.fromAddress),
             fromName: email.string(forKey: Key.Email.fromName, default: Default.Email.fromName),
             smtp: SMTP(reader: reader.scoped(to: Key.SMTP.scope))
+        )
+
+        let push = reader.scoped(to: Key.Push.scope)
+        self.push = Push(
+            apnsTeamID: push.string(forKey: Key.Push.apnsTeamID),
+            apnsKeyID: push.string(forKey: Key.Push.apnsKeyID),
+            apnsPrivateKey: push.string(forKey: Key.Push.apnsPrivateKey, isSecret: true),
+            apnsTopic: push.string(forKey: Key.Push.apnsTopic),
+            apnsEnvironment: push.string(forKey: Key.Push.apnsEnvironment, default: APNsConfiguration.Environment.production.rawValue),
+            fcmServiceAccount: push.string(forKey: Key.Push.fcmServiceAccount, isSecret: true)
         )
 
         let google = reader.scoped(to: Key.Google.scope)

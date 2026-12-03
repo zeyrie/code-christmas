@@ -553,7 +553,7 @@ struct ProviderNetworkTests {
         let logs = try Logs(defaultLevel: .critical, componentLevels: nil, format: .text)
         let services = try await AppServices(
             config: config, postgres: Database.makeClient(config: config.postgres, logger: TestDatabase.logger),
-            timeSource: TestClock(), logs: logs
+            timeSource: TestClock(), logs: logs, notificationQueue: NotificationRecorder()
         )
         #expect(services.providerSignIn.appleTokens is AppleTokenClient)
     }

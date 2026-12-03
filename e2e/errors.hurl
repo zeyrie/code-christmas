@@ -169,10 +169,9 @@ body not contains "codingPath"
 body not contains "underlying"
 
 # ======================================================================== Not built yet
-# Push notifications arrive in S8; until then registering a device answers 501.
-PUT {{base}}/v1/devices
+# Account deletion arrives in S9; until then it answers 501.
+DELETE {{base}}/v1/me
 Authorization: Bearer {{erin}}
-{"platform": "ios", "token": "abc"}
 HTTP 501
 [Asserts]
 jsonpath "$.code" == "not_implemented"

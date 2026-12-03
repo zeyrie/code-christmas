@@ -12,6 +12,7 @@ its API, as a person would read them; the server has nothing test-only.
 | `wishlists.hurl` | Own wishlist only, validation, replace, 50 items, `hasWishlist`, reminders |
 | `draw.hurl` | Exclusions (merging, validation, saved when impossible), draw check, the draw, assignments without identifying details, reset and redraw, secret-names assignments |
 | `requests.hurl` | After the draw: join requests, approval by insert or redraw (and when impossible), decline, leaving with repair, the 3-member minimum, reset converting requests |
+| `devices.hurl` | Registering a session's push token, replacing it, validation, and its ending with the session |
 | `limits.hurl` | Sign-in starts per address, unknown invite codes per user |
 | `errors.hurl` | The problem format, unreadable and oversized bodies, wrong methods, `HEAD` |
 | `proxy.hurl` | A forged `X-Forwarded-For` can't dodge the per-client limit (against the proxy-check server) |

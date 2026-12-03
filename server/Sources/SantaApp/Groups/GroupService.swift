@@ -16,6 +16,7 @@ struct GroupService: Sendable {
     let postgres: PostgresClient
     let groups: GroupStore
     let memberships: MembershipStore
+    let notifications: any NotificationEventQueue
     let timeSource: any TimeSource
     let logger: Logger
     /// Makes invite codes; tests replace it to force a collision.
@@ -210,9 +211,15 @@ struct GroupService: Sendable {
 
     /// `DELETE /groups/{id}`: deletes the group with its members and wishlists, for good.
     func delete(_ groupID: UUID, by userID: UUID) async throws {
-        _ = try await organizer(of: groupID, userID: userID)
-        try await groups.delete(id: groupID, on: postgres)
+        let (name, recipients) = try await postgres.withTransaction(logger: logger) { connection in
+            let group = try await lockForOrganizer(groupID, userID: userID, on: connection)
+            // Collected first: once the group is gone, its members can't be looked up (spec §9).
+            let recipients = try await memberships.memberIDs(groupID: groupID, on: connection).filter { $0 != userID }
+            try await groups.delete(id: groupID, on: connection)
+            return (group.name, recipients)
+        }
         logger.info(LogMessage.groupDeleted, metadata: [LogKey.groupID: .string(groupID.wire)])
+        await notifications.enqueue(.groupDeleted(groupName: name, recipientIDs: recipients), at: nil)
     }
 
     /// Runs `write` with fresh invite codes until one isn't taken.

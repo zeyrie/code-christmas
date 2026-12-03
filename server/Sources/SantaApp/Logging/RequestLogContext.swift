@@ -69,5 +69,7 @@ enum LogKey {
     static let itemID = "item_id"
     static let count = "count"
     static let mode = "mode"
+    static let messageKey = "message_key"
+    static let platform = "platform"
     static let providers = "providers"
 }

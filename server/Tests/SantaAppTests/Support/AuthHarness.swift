@@ -27,6 +27,15 @@ struct AuthHarness: Sendable {
     let logs: LogRecorder
     /// Every email the app and its services sent.
     let outbox: EmailOutbox
+    /// Every notification event the app and its services queued; `deliver()` delivers them.
+    let notifications: NotificationRecorder
+    /// Every push notification delivered.
+    let pushes: PushOutbox
+
+    /// Delivers every queued notification event, as the background jobs would.
+    func deliver() async throws {
+        for event in notifications.take() { try await services.notifications.deliver(event) }
+    }
 
     /// Signs in as `identity`, the way S3 and S4 will after verifying a provider.
     func signIn(_ identity: VerifiedIdentity) async throws -> Components.Schemas.AuthResponse {
@@ -109,9 +118,11 @@ func withAuthHarness(
         let clock = TestClock()
         let recorder = LogRecorder()
         let outbox = EmailOutbox()
+        let notifications = NotificationRecorder()
+        let pushes = PushOutbox()
         let app = try await buildApplication(
             config: config, timeSource: clock, logHandlers: recorder.factory, emailSender: outbox,
-            providerClients: providerClients
+            providerClients: providerClients, notificationQueue: notifications, pushSender: pushes
         )
         try await app.test(.router) { client in
             try await TestDatabase.withClient(config.postgres) { postgres in
@@ -119,13 +130,13 @@ func withAuthHarness(
                     defaultLevel: config.logLevel, componentLevels: nil, format: .text, factory: recorder.factory
                 )
                 let services = try await AppServices(
-                    config: config, postgres: postgres, timeSource: clock, logs: logs, emailSender: outbox,
-                    providerClients: providerClients
+                    config: config, postgres: postgres, timeSource: clock, logs: logs, notificationQueue: notifications,
+                    emailSender: outbox, providerClients: providerClients, pushSender: pushes
                 )
                 try await body(
                     AuthHarness(
                         client: client, services: services, postgres: postgres, clock: clock, config: config,
-                        logs: recorder, outbox: outbox
+                        logs: recorder, outbox: outbox, notifications: notifications, pushes: pushes
                     )
                 )
             }

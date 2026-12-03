@@ -108,6 +108,17 @@ enum LogMessage {
     static let joinRequested: Logger.Message = "Join request created"
     static let joinRequestDeclined: Logger.Message = "Join request declined"
     static let joinRequestApproved: Logger.Message = "Join request approved"
+    // notifications
+    static let deviceRegistered: Logger.Message = "Push device registered"
+    static let notificationNotQueued: Logger.Message = "Notification could not be queued"
+    static let notificationDropped: Logger.Message = "Notification dropped: nobody it's for any more"
+    static let notificationDelivered: Logger.Message = "Notification delivered"
+    static let pushLogged: Logger.Message = "Push notification written to the log instead of sent"
+    static let pushPlatformUnconfigured: Logger.Message = "Push notification skipped: the platform's service isn't configured"
+    static let pushTokenForgotten: Logger.Message = "Push token rejected as invalid, forgotten"
+    static let pushFailed: Logger.Message = "Push notification not delivered"
+    static let pushNotConfigured: Logger.Message =
+        "Push services not configured: notifications are written to the log instead of sent."
     // users
     static let profileUpdated: Logger.Message = "Profile updated"
     static let profileUpdateRejected: Logger.Message = "Profile update rejected"
@@ -142,6 +153,8 @@ enum FieldErrorMessage {
     static let modeRequired = "Required for a drawn group: insert or redraw."
     static let modeUnwanted = "Only for drawn groups; leave it out for an open group."
     static let excludedUserNotMember = "Must be a current member of the group."
+    static let deviceToken = "Must be 1 to 4096 characters."
+    static let appVersion = "At most 32 characters."
 
     static func tooManyExcludedUsers(_ maximum: Int) -> String { "At most \(maximum) members." }
     static let secretNameNotUsed = "This group doesn't use secret names."

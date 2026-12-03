@@ -599,7 +599,7 @@ would keep its key on the same machine as the data, so it would add little.
 | Backups | Daily `pg_dump`, encrypted with `age` before leaving the host, stored off-site, with tested restores. |
 | Access control | Every query is scoped to the caller's memberships. Assignment reads are limited to `giverId = caller`. Wishlist reads are limited to the owner and the owner's Santa. |
 | Pair secrecy | No endpoint returns another member's assignment or Santa. The organizer has no special view. |
-| Logging | Structured logs per component (`server`, `http`, `auth`, `sessions`, `accounts`, `users`, `email`, `groups`, `database`), each with its own level (`LOG_LEVEL`, `LOG_COMPONENT_LEVELS`), as text or JSON lines (`LOG_FORMAT`). Every line written during a request carries its request ID, and once authenticated the user and session IDs. One access line per request with the route **template** (never the path, which carries invite codes and IDs), status and duration. Never logged: assignment pairs, tokens, codes, email addresses, names, invite codes, secret names, group names, wishlist content. The only exception is `EMAIL_SENDER=log` in local work (§4.4). |
+| Logging | Structured logs per component (`server`, `http`, `auth`, `sessions`, `accounts`, `users`, `email`, `groups`, `notifications`, `database`), each with its own level (`LOG_LEVEL`, `LOG_COMPONENT_LEVELS`), as text or JSON lines (`LOG_FORMAT`). Every line written during a request carries its request ID, and once authenticated the user and session IDs. One access line per request with the route **template** (never the path, which carries invite codes and IDs), status and duration. Never logged: assignment pairs, tokens, codes, email addresses, names, invite codes, secret names, group names, wishlist content. The only exception is `EMAIL_SENDER=log` in local work (§4.4). |
 | Push | Never names a giftee. |
 | Secrets | Read from environment / systemd credentials: access-token signing key (Ed25519), email-code HMAC key, Apple `.p8`, APNs key, FCM service account, email API key. |
 | Rate limiting | Auth and join limits as specified. Generic 600 requests / 10 min / user elsewhere. |
@@ -655,6 +655,32 @@ Devices: `Device(id, userId, sessionId, platform(ios|android), token, appVersion
 `loc-key` / `loc-args`, FCM `body_loc_key` / `body_loc_args`), and each app turns them into
 text in the phone's language. The server holds no translations. Emails are English-only
 in v1.
+
+| Message key | Event | Arguments |
+|---|---|---|
+| `member_joined` | Member joined | member's display name, group name |
+| `join_requested` | Join request received | requester's display name, group name |
+| `wishlist_reminder` | Wishlist reminder | group name |
+| `join_approved` / `join_declined` | Join request approved / declined | group name |
+| `draw_completed` | Draw completed (also emailed) | group name |
+| `giftee_changed` / `santa_changed` | Giftee / Santa changed | group name |
+| `wishlist_updated` | Giftee updated their wishlist | group name |
+| `redrawn` / `draw_reset` | Redrawn / draw reset | group name |
+| `removed` | Removed from group | group name |
+| `group_deleted` | Group deleted | group name |
+
+No argument is ever a giftee's name. Every push also carries data for the app: `event` (the
+message key) and, unless the group is gone, `groupId`. A redraw after an approval or a
+repair sends `redrawn` to everyone; a repair that leaves no valid draw reopens the group and
+sends `draw_reset`. A newcomer slotted in by `insert` gets `join_approved`; the Santa who now
+gives to them gets `giftee_changed`, and their giftee `santa_changed`.
+
+Each delivery tries every device and inbox once: a device APNs or FCM rejects as invalid is
+deleted, and any other failure is logged without stopping the rest, since a retry would
+repeat the notifications already delivered. APNs (`PUSH_APNS_*`) and FCM
+(`PUSH_FCM_SERVICE_ACCOUNT`) are each on only when fully configured; a partly configured APNs
+stops the server, and with neither, notifications are written to the log (key and platform
+only) and the server warns at startup.
 
 Delivery runs through background jobs (Hummingbird `Jobs`, Postgres driver), so API
 requests never wait on APNs, FCM, or email.

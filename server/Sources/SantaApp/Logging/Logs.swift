@@ -27,6 +27,8 @@ public enum LogComponent: String, Sendable, CaseIterable {
     case email
     /// Groups, members, invites and wishlists.
     case groups
+    /// Devices, notifications and the background jobs that deliver them.
+    case notifications
     /// Migrations and the Postgres driver.
     case database
 

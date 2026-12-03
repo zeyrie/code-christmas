@@ -30,10 +30,12 @@ default; set `LINUX_TEST_CPUS` and `LINUX_TEST_MEMORY` to change that.
 |---|---|
 | `SantaAPI` | Types and server stubs generated from `api/openapi.yaml` (symlinked in). |
 | `DrawEngine` | The draw (spec §6): check, single-cycle draw, insert, repair. Pure Swift, no dependencies. |
+| `PushClient` | Sends push notifications through APNs (ES256 provider tokens, reused for 50 minutes) and FCM (HTTP v1, service-account OAuth). Depends only on AsyncHTTPClient and JWTKit, so it can become a package of its own. |
 | `SMTPClient` | Sends plain-text email over SMTP: STARTTLS or implicit TLS, `AUTH PLAIN` or `LOGIN`, RFC 5322 and MIME encoding. Depends only on SwiftNIO and NIOSSL and knows nothing of the app, so it can become a package of its own. |
 | `SantaApp` | `buildApplication`, configuration, error handling, database, migrations, `APIHandler`. |
 | `SantaServer` | The `santa-server` executable. |
 | `DrawEngineTests` | Property tests over seeded random groups, checked against brute force on small groups. No database needed. |
+| `PushClientTests` | Both clients against fake services on localhost: signed tokens, payloads, token reuse, dead device tokens, refusals. |
 | `SMTPClientTests` | The whole conversation against a scripted fake SMTP server on localhost (plain, STARTTLS and TLS, with a fixture certificate), plus the encoding. No database or network needed. |
 | `SantaAppTests` | Swift Testing. Each test gets its own fresh database, dropped afterwards. |
 
@@ -76,7 +78,7 @@ behaviour that matters most (locks, constraints, rollback) only exists there.
 the migrations and `QueryRunner.swift`.
 
 **Logging.** Each part of the server has its own logger (`santa.server`, `http`, `auth`,
-`sessions`, `accounts`, `users`, `email`, `groups`, `database`), so one part can be turned up in
+`sessions`, `accounts`, `users`, `email`, `groups`, `notifications`, `database`), so one part can be turned up in
 production without the rest: `LOG_COMPONENT_LEVELS=auth=debug`.
 
 | Level | Used for |
@@ -131,6 +133,9 @@ Read from environment variables. Defaults suit local development.
 | `APPLE_BUNDLE_IDS` / `APPLE_TEAM_ID` / `APPLE_KEY_ID` / `APPLE_PRIVATE_KEY` | none (Sign in with Apple off). All four or none: a partial set stops the server. The private key is the `.p8` PEM; newlines may be written as `\n`. |
 | `EMAIL_SENDER` | `log`: writes emails, link and code included, to the log. Local work only; the server warns at startup. `smtp`: submits them to the `SMTP_*` server. |
 | `EMAIL_FROM_ADDRESS` / `EMAIL_FROM_NAME` | `no-reply@santa.localhost` / `Secret Santa` |
+| `PUSH_APNS_TEAM_ID` / `PUSH_APNS_KEY_ID` / `PUSH_APNS_PRIVATE_KEY` / `PUSH_APNS_TOPIC` | none: all four turn on APNs (the `.p8` key's PEM, newlines may be `\n`; the topic is the iOS bundle ID). Partly set stops the server. |
+| `PUSH_APNS_ENVIRONMENT` | `production`, or `sandbox` for development builds |
+| `PUSH_FCM_SERVICE_ACCOUNT` | none: the Firebase service account key file's JSON turns on FCM. Without APNs or FCM, notifications are logged. |
 | `SMTP_HOST` | none; required for `smtp` |
 | `SMTP_SECURITY` | `starttls` (required upgrade, port 587), `tls` (implicit, 465), or `none` (test mailboxes such as Mailpit only; the server warns at startup) |
 | `SMTP_PORT` | the usual port for `SMTP_SECURITY` |

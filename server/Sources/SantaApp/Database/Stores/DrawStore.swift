@@ -108,6 +108,14 @@ struct DrawStore: Sendable {
         }
     }
 
+    /// Who gives to `receiverID`, or nil if nobody does.
+    func santa(groupID: UUID, receiverID: UUID, on db: some QueryRunner) async throws -> UUID? {
+        try await db.run(
+            "SELECT giver_id FROM assignments WHERE group_id = \(groupID) AND receiver_id = \(receiverID)",
+            logger: logger
+        ).decode(UUID.self).collect().first
+    }
+
     /// Every assignment in the group, giver to receiver.
     func assignments(groupID: UUID, on db: some QueryRunner) async throws -> [UUID: UUID] {
         Dictionary(uniqueKeysWithValues: try await db.run(
