@@ -73,7 +73,8 @@ struct AuthHarness: Sendable {
         return headers
     }
 
-    private func send(
+    /// Sends exactly these headers and bytes, for requests the API shouldn't be able to use.
+    func send(
         _ method: HTTPRequest.Method,
         _ path: String,
         headers: HTTPFields,

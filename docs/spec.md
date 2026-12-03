@@ -666,6 +666,12 @@ requests never wait on APNs, FCM, or email.
 - Validation is all-or-nothing: every field sent is checked, every failure is listed in
   `errors`, and nothing is saved if any field fails.
 - Optional fields are left out of responses rather than sent as `null`.
+- A request the API can't read (malformed JSON, wrong types, not JSON) is `400
+  validation_failed` with a plain `detail`, never the parser's own description. Request
+  bodies are limited to 64 KiB (`400 validation_failed` above it, saying so).
+- A method a route doesn't support is answered like an unknown route (`404 not_found`), so
+  responses reveal nothing about which routes exist. `HEAD` is answered for every `GET`
+  route, with the same status and headers and no body.
 - Errors: RFC 9457 `application/problem+json` with a machine-readable `code`:
 
 | Code | HTTP |

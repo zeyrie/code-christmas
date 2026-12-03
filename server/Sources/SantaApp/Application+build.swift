@@ -54,6 +54,7 @@ public func buildApplication(
     // Outermost, so the access line sees the final status and every line has the request ID.
     router.add(middleware: RequestLoggingMiddleware(logger: httpLogger))
     router.add(middleware: ProblemMiddleware(logger: httpLogger))
+    router.add(middleware: RequestBodyLimitMiddleware())
     router.add(middleware: ClientAddressMiddleware(trustedProxies: config.http.trustedProxies))
 
     // Outside the API: the page magic links open in a browser (spec §4.4).
@@ -72,7 +73,9 @@ public func buildApplication(
     )
 
     var app = Application(
-        router: router,
+        // HEAD is answered around the router: routes are matched by method before any
+        // middleware runs.
+        responder: HeadResponder(router.buildResponder()),
         configuration: .init(address: .hostname(config.http.host, port: config.http.port)),
         services: [postgres],
         logger: serverLogger

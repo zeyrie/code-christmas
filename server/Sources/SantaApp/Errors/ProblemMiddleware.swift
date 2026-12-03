@@ -61,13 +61,15 @@ struct ProblemMiddleware<Context: RequestContext>: RouterMiddleware {
                 return transaction.closureError as! APIError
             }
             // The generated code failed to parse the request (bad JSON, missing field, wrong type,
-            // unsupported content type, ...). These come back as 4xx statuses.
+            // unsupported content type, ...). These come back as 4xx statuses. The parser's own
+            // description names Swift types and decoder internals, so it isn't passed on.
             if (400..<500).contains(error.httpStatus.code) {
-                return APIError(.validationFailed, detail: error.causeDescription)
+                return APIError(.validationFailed, detail: RequestProblem.detail(for: error.httpStatus))
             }
             return APIError(.internalError)
         case let error as any HTTPResponseError:
-            return APIError(code(forStatus: error.status))
+            let code = code(forStatus: error.status)
+            return APIError(code, detail: code == .validationFailed ? RequestProblem.detail(for: error.status) : nil)
         default:
             return APIError(.internalError)
         }
@@ -106,5 +108,20 @@ enum ProblemResponse {
             headers: headers,
             body: .init(byteBuffer: ByteBuffer(bytes: data))
         )
+    }
+}
+
+/// What a client is told about a request the API couldn't read.
+enum RequestProblem {
+    static let unreadable = "The request couldn't be read: check that its JSON body and parameters match the API."
+    static let notJSON = "The request body must be JSON, sent with Content-Type: application/json."
+    static let tooLarge = "The request body is larger than this server accepts."
+
+    static func detail(for status: HTTPResponse.Status) -> String {
+        switch status {
+        case .unsupportedMediaType: notJSON
+        case .contentTooLarge: tooLarge
+        default: unreadable
+        }
     }
 }
