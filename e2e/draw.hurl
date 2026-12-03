@@ -356,11 +356,6 @@ HTTP 409
 [Asserts]
 jsonpath "$.code" == "group_not_open"
 
-# Leaving a drawn group repairs the draw (requests.hurl covers it in full).
-DELETE {{base}}/v1/groups/{{group}}/members/{{dan_id}}
-Authorization: Bearer {{dan}}
-HTTP 204
-
 # ======================================================================== Reset
 DELETE {{base}}/v1/groups/{{group}}/draw
 Authorization: Bearer {{bob}}
@@ -386,6 +381,31 @@ HTTP 409
 POST {{base}}/v1/groups/{{group}}/draw
 Authorization: Bearer {{olive}}
 HTTP 200
+
+# ======================================================================== Leaving
+# Leaving a drawn group repairs the draw (requests.hurl covers the other outcomes). Here
+# no valid draw is left: three people can only be drawn as one loop through everyone, and
+# Olive and Bob are excluded from each other. So the group reopens.
+DELETE {{base}}/v1/groups/{{group}}/members/{{dan_id}}
+Authorization: Bearer {{dan}}
+HTTP 204
+
+GET {{base}}/v1/groups/{{group}}
+Authorization: Bearer {{olive}}
+HTTP 200
+[Asserts]
+jsonpath "$.state" == "open"
+jsonpath "$.memberCount" == 3
+
+GET {{base}}/v1/groups/{{group}}/assignment
+Authorization: Bearer {{carol}}
+HTTP 409
+
+POST {{base}}/v1/groups/{{group}}/draw
+Authorization: Bearer {{olive}}
+HTTP 422
+[Asserts]
+jsonpath "$.code" == "draw_infeasible"
 
 DELETE {{base}}/v1/groups/{{group}}
 Authorization: Bearer {{olive}}
