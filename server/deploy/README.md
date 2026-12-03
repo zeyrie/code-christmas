@@ -9,12 +9,14 @@ there is no CI.
 ```sh
 scripts/db.sh start                                                # the smoke test uses it
 scripts/build-image.sh registry.zeyrie.link/santa-server:$(git rev-parse --short HEAD)
-container image push --platform linux/amd64 registry.zeyrie.link/santa-server:<sha>
+container image push registry.zeyrie.link/santa-server:<sha>
 ```
 
-`build-image.sh` cross-compiles a static x86-64 binary (Swift Static Linux SDK, swift.org
-toolchain via `swiftly`), strips it, packs it into an Alpine image, and **starts it against the
-local Postgres, requiring `/v1/health`**. An image that can't start never leaves the Mac.
+`build-image.sh` cross-compiles static binaries for x86-64 and arm64 (Swift Static Linux SDK,
+swift.org toolchain via `swiftly`), strips them, packs them into one multi-architecture Alpine
+image, and **starts each architecture against the local Postgres, requiring `/v1/health`**. An
+image that can't start never leaves the Mac. Each machine pulls its own architecture: the
+sandbox's is x86-64, debian-prod's arm64.
 
 Then, in Dokploy, set the app's image to the new tag and deploy. **Wait for the deployment to
 finish and check the running container's image**: Docker Swarm quietly rolls back to the old
