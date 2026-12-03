@@ -26,8 +26,9 @@ image if the new one doesn't stay up. Run `e2e/run.sh` against the sandbox befor
    and enable HTTP/3; this applies to every app on that machine.
 2. **Postgres 18.** A Dokploy Postgres with no external port. Set up its daily backup to an
    S3 destination, then restore one into a scratch database to prove it works (below).
-3. **Email.** The provider's SMTP submission server: `SMTP_SECURITY=starttls` (or `tls`) with a
-   login. SPF, DKIM and DMARC on the sending domain.
+3. **Email.** OpenShip's sending API: a sending key for the verified domain (Emails → Sending →
+   Create API key). DKIM, the bounce domain and DMARC on the sending domain. (Any provider's
+   SMTP submission server works too, with `EMAIL_SENDER=smtp` and `SMTP_*`.)
 4. **The server app**, from the registry image, with a domain and Let's Encrypt. Its environment:
 
 | Setting | Value |
@@ -36,7 +37,7 @@ image if the new one doesn't stay up. Run `e2e/run.sh` against the sandbox befor
 | `AUTH_SIGNING_KEY` / `AUTH_EMAIL_CODE_KEY` | new values, `openssl rand -base64 32` each; never reused from the sandbox |
 | `HTTP_PUBLIC_BASE_URL` | `https://<domain>` |
 | `HTTP_TRUSTED_PROXIES` | `10.0.0.0/8` (Dokploy's network; check the machine's) |
-| `EMAIL_SENDER=smtp`, `SMTP_*`, `EMAIL_FROM_*` | the provider's |
+| `EMAIL_SENDER=openship`, `OPENSHIP_MAIL_API_KEY`, `EMAIL_FROM_ADDRESS`, `EMAIL_REPLY_TO` | the sending key, an address on its domain, and an inbox for replies |
 | `APPLE_*`, `GOOGLE_CLIENT_IDS` | sign-in credentials |
 | `PUSH_APNS_*` (`PUSH_APNS_ENVIRONMENT=production`), `PUSH_FCM_SERVICE_ACCOUNT` | push credentials |
 | `LINKS_*` | app IDs, Android package and fingerprints, store links |

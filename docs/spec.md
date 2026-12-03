@@ -259,13 +259,19 @@ session manager (§2.2).
    `HTTP_TRUSTED_PROXIES`, addresses or CIDR ranges, default the same host), where it's the rightmost
    `X-Forwarded-For` hop that isn't itself a trusted proxy. Anyone else's
    `X-Forwarded-For` is ignored, so it can't be used to dodge the limit.
-7. Email is submitted over SMTP (`EMAIL_SENDER=smtp`), to the provider's submission server
-   in production and to a test mailbox (Mailpit) in test environments, so the server has no
-   test-only sender. `EMAIL_SENDER=log` writes each email, with its link and code, to the
+7. In production, email goes through OpenShip's sending API (`EMAIL_SENDER=openship`), with a
+   key that can only send from the sending domain. Each email has its own idempotency key; a
+   throttle (429), timeout (408), server error (5xx) or unreachable API is retried twice, after
+   1 s and 2 s, with the same key, so a retry can't send it twice. Each attempt has 5 s. Other
+   refusals aren't retried. Test environments submit over SMTP (`EMAIL_SENDER=smtp`) to a test
+   mailbox (Mailpit), which also works with any provider's submission server.
+   `EMAIL_REPLY_TO` sets where replies go, since the sending address has no inbox.
+   `EMAIL_SENDER=log` writes each email, with its link and code, to the
    log instead of sending it. It is for local work only: the server warns at startup
    whenever it's on, and an unknown `EMAIL_SENDER` stops the server rather than falling
-   back to it. An email the SMTP server doesn't accept fails the request (500); the log
-   records the step and reply code, never the server's text, which can repeat the address.
+   back to it. An email that isn't accepted fails the request (500); the log records the
+   HTTP status, or the SMTP step and reply code, never the provider's text, which can repeat
+   the address.
 
 ### 4.5 Account resolution and linking
 After a provider identity has been verified:
@@ -782,8 +788,9 @@ never looks the code up, so it says nothing about the group).
   `server/deploy/README.md`.
 - **Zoho Catalyst:** still to be evaluated. It is only viable if it can run a Swift
   binary or container *and* provide Postgres (its native Data Store is not Postgres).
-- **Email:** a transactional email provider reached over SMTP submission (STARTTLS or
-  TLS, with a login), with SPF, DKIM, and DMARC set up on the domain.
+- **Email:** OpenShip's sending API from `no-reply@santa.zeyrie.com`, replies to
+  `hello@zeyrie.com`, with DKIM, a bounce domain for SPF, and DMARC on both domains. SMTP
+  submission stays supported for test mailboxes and other providers.
 - **Push:** APNs token-based auth (`.p8`), and FCM HTTP v1 with a service account.
 - **Environments:** local (Postgres in Apple `container`), the sandbox (Dokploy project
   `secret-santa-sandbox`, with Mailpit as the mailbox, for the end-to-end suite), and
@@ -794,13 +801,18 @@ never looks the code up, so it says nothing about the group).
 ## 12. Open items (deferred until deploying to a test machine)
 Until then, every value below comes from configuration with local placeholders, and
 emails are written to the server log instead of being sent.
-- [ ] App name and domain (needed for Universal Links, App Links, and email).
-- [ ] Support email address.
+- [x] Domain: `santa.zeyrie.com` for the API, links and pages; bundle ID and Android package
+  `com.zeyrie.santa`. The app's name is still open.
+- [x] Support email address: `hello@zeyrie.com`.
 - [ ] Terms of service and privacy policy text (the terms version feeds §3.2).
 - [x] Hosting: Dokploy with Traefik, Postgres 18, Dokploy backups (§8, §11). Zoho Catalyst
   isn't pursued.
-- [ ] The production machine, and its bucket for backups.
-- [ ] Email provider account.
-- [ ] Apple and Google credentials (bundle ID, Services key, OAuth client IDs, APNs key, FCM project).
+- [x] The production machine (`debian-prod`), and its bucket for backups (`prod-backup`,
+  prefix `santa/`).
+- [x] Email provider account (OpenShip).
+- [x] Apple and Google credentials (bundle ID, Services key, OAuth client IDs, APNs key, FCM
+  project). The Android OAuth client waits for the app's signing certificate.
+- [ ] Sign in with Apple's server-to-server notifications (account deleted, consent revoked):
+  an endpoint to register with the App ID before the App Store release.
 - [ ] The apps' link settings: iOS app IDs, Android package and signing-certificate fingerprints,
   store links (`LINKS_*`).

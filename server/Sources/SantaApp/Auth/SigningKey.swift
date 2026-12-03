@@ -60,6 +60,7 @@ public enum ConfigurationError: Error, Equatable, CustomStringConvertible {
     case invalidSMTPSecurity(String)
     case incompleteSMTPCredentials
     case insecureSMTPCredentials
+    case missingOpenShipAPIKey
     /// The entry of `LOG_COMPONENT_LEVELS` that isn't `component=level`.
     case invalidLogComponentLevels(String)
 
@@ -101,6 +102,8 @@ public enum ConfigurationError: Error, Equatable, CustomStringConvertible {
             "Set both SMTP_USERNAME and SMTP_PASSWORD, or neither to send without logging in."
         case .insecureSMTPCredentials:
             "SMTP_SECURITY is none, so SMTP_USERNAME and SMTP_PASSWORD would travel unencrypted. Use starttls or tls."
+        case .missingOpenShipAPIKey:
+            "EMAIL_SENDER is openship but OPENSHIP_MAIL_API_KEY is not set."
         case .invalidLogComponentLevels(let entry):
             "LOG_COMPONENT_LEVELS entry '\(entry)' must be component=level. Components: "
                 + LogComponent.allCases.map(\.rawValue).joined(separator: ", ")

@@ -144,7 +144,7 @@ func buildApplication(
         case .log: serverLogger.warning(LogMessage.emailLogMode)
         case .smtp where config.email.smtp.security == SMTPConfiguration.Security.none.rawValue:
             serverLogger.warning(LogMessage.smtpUnencrypted)
-        case .smtp: break
+        case .smtp, .openship: break
         }
     }
     if pushSender == nil, !(try PushSettings(config.push)).isConfigured {
@@ -176,6 +176,8 @@ extension AppConfig {
             "smtp_port": .string(email.smtp.port.map { "\($0)" } ?? ""),
             "smtp_security": .string(email.smtp.security),
             "smtp_username_set": "\(email.smtp.username != nil)",
+            "email_reply_to": .string(email.replyTo ?? ""),
+            "openship_key_set": "\(email.openShipAPIKey != nil)",
             "google_client_ids": .array(google.clientIDs.map { .string($0) }),
             "apple_bundle_ids": .array(apple.bundleIDs.map { .string($0) }),
             "apple_team_id": .string(apple.teamID ?? ""),

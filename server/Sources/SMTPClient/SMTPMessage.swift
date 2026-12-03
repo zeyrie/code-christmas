@@ -24,12 +24,15 @@ public struct SMTPMessage: Sendable, Equatable {
     public var to: [SMTPAddress]
     public var subject: String
     public var textBody: String
+    /// Where replies go instead of `from`.
+    public var replyTo: SMTPAddress?
 
-    public init(from: SMTPAddress, to: [SMTPAddress], subject: String, textBody: String) {
+    public init(from: SMTPAddress, to: [SMTPAddress], subject: String, textBody: String, replyTo: SMTPAddress? = nil) {
         self.from = from
         self.to = to
         self.subject = subject
         self.textBody = textBody
+        self.replyTo = replyTo
     }
 }
 
@@ -60,6 +63,7 @@ enum SMTPMessageEncoder {
     enum Header {
         static let date = "Date: "
         static let from = "From: "
+        static let replyTo = "Reply-To: "
         static let to = "To: "
         static let subject = "Subject: "
         static let messageID = "Message-ID: "
@@ -88,6 +92,7 @@ enum SMTPMessageEncoder {
     static func validate(_ message: SMTPMessage) throws(SMTPError) {
         guard !message.to.isEmpty else { throw .noRecipients }
         try validate(message.from.address)
+        if let replyTo = message.replyTo { try validate(replyTo.address) }
         for recipient in message.to { try validate(recipient.address) }
     }
 
@@ -97,6 +102,7 @@ enum SMTPMessageEncoder {
         let header = [
             Header.date + rfc5322Date(date),
             Header.from + mailbox(message.from),
+        ] + (message.replyTo.map { [Header.replyTo + mailbox($0)] } ?? []) + [
             Header.to + recipients,
             Header.subject + text(message.subject, after: Header.subject),
             Header.messageID + "<\(messageID)>",

@@ -12,21 +12,26 @@ import SMTPClient
 /// production, a test mailbox such as Mailpit in test environments.
 struct SMTPEmailSender: EmailSender {
     let from: SMTPAddress
+    let replyTo: SMTPAddress?
     let logger: Logger
     let deliver: @Sendable (SMTPMessage) async throws -> Void
 
-    init(client: SMTPClient, from: SMTPAddress, logger: Logger) {
-        self.init(from: from, logger: logger) { try await client.send($0) }
+    init(client: SMTPClient, from: SMTPAddress, replyTo: SMTPAddress? = nil, logger: Logger) {
+        self.init(from: from, replyTo: replyTo, logger: logger) { try await client.send($0) }
     }
 
-    init(from: SMTPAddress, logger: Logger, deliver: @escaping @Sendable (SMTPMessage) async throws -> Void) {
+    init(
+        from: SMTPAddress, replyTo: SMTPAddress? = nil, logger: Logger,
+        deliver: @escaping @Sendable (SMTPMessage) async throws -> Void
+    ) {
         self.from = from
+        self.replyTo = replyTo
         self.logger = logger
         self.deliver = deliver
     }
 
     func message(for email: EmailMessage) -> SMTPMessage {
-        SMTPMessage(from: from, to: [SMTPAddress(email.to)], subject: email.subject, textBody: email.textBody)
+        SMTPMessage(from: from, to: [SMTPAddress(email.to)], subject: email.subject, textBody: email.textBody, replyTo: replyTo)
     }
 
     /// - Throws: `EmailDeliveryError.failed` when the message isn't accepted. What went wrong

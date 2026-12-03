@@ -74,8 +74,9 @@ enum LogMessage {
     static let magicLinkRejected: Logger.Message = "Magic link rejected"
     static let magicLinkBurned: Logger.Message = "Magic link challenge burned after too many wrong codes"
     static let emailLogged: Logger.Message = "Email written to the log instead of sent"
-    static let emailSent: Logger.Message = "Email accepted by the SMTP server"
-    static let emailFailed: Logger.Message = "Email not accepted by the SMTP server"
+    static let emailSent: Logger.Message = "Email accepted for delivery"
+    static let emailFailed: Logger.Message = "Email not accepted for delivery"
+    static let emailRetried: Logger.Message = "Email not accepted yet; trying again"
     // providers
     static let providersNotConfigured: Logger.Message = "Sign-in providers not configured; their endpoints answer 501"
     static let providerNotConfigured: Logger.Message = "Sign-in refused: provider not configured"

@@ -91,9 +91,14 @@ public struct AppConfig: Sendable {
         /// The `From` of every email.
         public var fromAddress: String
         public var fromName: String
+        /// Where replies go (`EMAIL_REPLY_TO`), when the `From` address has no inbox.
+        public var replyTo: String?
         /// For `smtp`: the server to submit mail to (`SMTP_*`). Checked at startup when
         /// `smtp` is the sender.
         public var smtp: SMTP
+        /// For `openship`: the sending API's key (`OPENSHIP_MAIL_API_KEY`). Checked at
+        /// startup when `openship` is the sender.
+        public var openShipAPIKey: String?
     }
 
     /// The SMTP server for `EMAIL_SENDER=smtp`: a provider's submission server, or a test
@@ -180,6 +185,12 @@ public struct AppConfig: Sendable {
             static let sender: ConfigKey = "sender"
             static let fromAddress: ConfigKey = "fromAddress"
             static let fromName: ConfigKey = "fromName"
+            static let replyTo: ConfigKey = "replyTo"
+        }
+
+        enum OpenShip {
+            static let scope: ConfigKey = "openship"
+            static let mailAPIKey: ConfigKey = "mailApiKey"
         }
 
         enum Push {
@@ -352,7 +363,9 @@ public struct AppConfig: Sendable {
             sender: email.string(forKey: Key.Email.sender, default: Default.Email.sender),
             fromAddress: email.string(forKey: Key.Email.fromAddress, default: Default.Email.fromAddress),
             fromName: email.string(forKey: Key.Email.fromName, default: Default.Email.fromName),
-            smtp: SMTP(reader: reader.scoped(to: Key.SMTP.scope))
+            replyTo: email.string(forKey: Key.Email.replyTo),
+            smtp: SMTP(reader: reader.scoped(to: Key.SMTP.scope)),
+            openShipAPIKey: reader.scoped(to: Key.OpenShip.scope).string(forKey: Key.OpenShip.mailAPIKey, isSecret: true)
         )
 
         let push = reader.scoped(to: Key.Push.scope)

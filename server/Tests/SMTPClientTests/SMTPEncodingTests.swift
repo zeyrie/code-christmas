@@ -204,3 +204,28 @@ extension Array {
     /// The two elements of a two-element array.
     var pair: (Element, Element)? { count == 2 ? (self[0], self[1]) : nil }
 }
+
+@Suite("Reply-To")
+struct SMTPReplyToTests {
+    @Test("A reply address goes right after From, written like any mailbox; without one there's no field")
+    func header() {
+        let base = SMTPMessage(from: SMTPAddress("no-reply@example.com"), to: [SMTPAddress("ann@example.com")], subject: "s", textBody: "b")
+        var replying = base
+        replying.replyTo = SMTPAddress("hello@example.com", name: "Zoë")
+        let lines = SMTPMessageEncoder.encode(replying, date: SMTPEncodingTests.date, messageID: "x").split(separator: "\r\n")
+        #expect(lines[1] == "From: <no-reply@example.com>")
+        #expect(lines[2] == "Reply-To: =?utf-8?B?\(base64("Zoë"))?= <hello@example.com>")
+        #expect(lines[3] == "To: <ann@example.com>")
+        #expect(throws: Never.self) { try SMTPMessageEncoder.validate(replying) }
+        #expect(!SMTPMessageEncoder.encode(base, date: SMTPEncodingTests.date, messageID: "x").contains("Reply-To"))
+    }
+
+    @Test("A reply address that couldn't be one is refused like any other")
+    func invalid() {
+        let message = SMTPMessage(
+            from: SMTPAddress("no-reply@example.com"), to: [SMTPAddress("ann@example.com")], subject: "s", textBody: "b",
+            replyTo: SMTPAddress("x>\r\nBcc: y@z.co")
+        )
+        #expect(throws: SMTPError.invalidAddress) { try SMTPMessageEncoder.validate(message) }
+    }
+}

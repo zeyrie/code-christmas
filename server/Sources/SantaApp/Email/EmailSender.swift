@@ -14,7 +14,7 @@ public struct EmailMessage: Sendable, Equatable {
     public let textBody: String
 }
 
-/// Delivers email: over SMTP, or to the log for local work; tests capture them.
+/// Delivers email: over SMTP or OpenShip's API, or to the log for local work; tests capture them.
 public protocol EmailSender: Sendable {
     func send(_ message: EmailMessage) async throws
 }
@@ -25,6 +25,8 @@ public enum EmailSenderKind: String, Sendable, CaseIterable {
     case log
     /// Submits to an SMTP server (`SMTP_*`).
     case smtp
+    /// Sends through OpenShip's sending API (`OPENSHIP_MAIL_API_KEY`).
+    case openship
 }
 
 /// Writes each email to the log, at `notice`, instead of sending it (spec §12). Its lines

@@ -221,7 +221,13 @@ struct AppServices: Sendable {
             return LogEmailSender(logger: logger)
         case .smtp:
             let client = SMTPClient(configuration: try SMTPConfiguration(config.smtp))
-            return SMTPEmailSender(client: client, from: SMTPAddress(config.fromAddress, name: config.fromName), logger: logger)
+            return SMTPEmailSender(
+                client: client, from: SMTPAddress(config.fromAddress, name: config.fromName),
+                replyTo: config.replyTo.map { SMTPAddress($0) }, logger: logger
+            )
+        case .openship:
+            guard let key = config.openShipAPIKey, !key.isEmpty else { throw .missingOpenShipAPIKey }
+            return OpenShipEmailSender(apiKey: key, from: config.fromAddress, replyTo: config.replyTo, logger: logger)
         case nil:
             throw .unknownEmailSender(config.sender)
         }
