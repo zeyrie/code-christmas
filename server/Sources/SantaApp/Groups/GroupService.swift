@@ -47,6 +47,29 @@ struct GroupService: Sendable {
         return view
     }
 
+    /// For changes: the group, locked until the transaction ends so changes to it and its
+    /// members queue up, and the caller's membership. Checking membership after taking the lock
+    /// means a group deleted meanwhile is simply not found.
+    ///
+    /// - Throws: `APIError(.notFound)` if there's no such group or the caller isn't a member.
+    func lockForMember(_ groupID: UUID, userID: UUID, on connection: PostgresConnection) async throws -> (
+        group: StoredGroup, membership: StoredMembership
+    ) {
+        guard let group = try await groups.lock(id: groupID, on: connection),
+              let membership = try await memberships.find(groupID: groupID, userID: userID, on: connection)
+        else { throw APIError(.notFound) }
+        return (group, membership)
+    }
+
+    /// `lockForMember`, for the organizer only.
+    ///
+    /// - Throws: also `APIError(.forbidden)` for members.
+    func lockForOrganizer(_ groupID: UUID, userID: UUID, on connection: PostgresConnection) async throws -> StoredGroup {
+        let locked = try await lockForMember(groupID, userID: userID, on: connection)
+        guard locked.membership.role == .organizer else { throw APIError(.forbidden) }
+        return locked.group
+    }
+
     // MARK: Create, read
 
     /// `POST /groups`: the caller becomes organizer and first member (spec §5.1).
@@ -99,8 +122,45 @@ struct GroupService: Sendable {
         with request: Components.Schemas.GroupUpdate,
         by userID: UUID
     ) async throws -> Components.Schemas.Group {
-        _ = try await organizer(of: groupID, userID: userID)
         let now = timeSource.now
+        try await postgres.withTransaction(logger: logger) { connection in
+            // Locked, so a join can't slip in between the member count and the change.
+            let group = try await lockForOrganizer(groupID, userID: userID, on: connection)
+            let changes = try Self.changes(request, now: now)
+            let changesSecretNames = request.secretNames.map { $0 != group.secretNames } ?? false
+            if changesSecretNames {
+                guard try await memberships.count(groupID: groupID, on: connection) == 1 else {
+                    throw APIError(.settingLocked)
+                }
+                if request.secretNames == false {
+                    try await memberships.clearSecretNames(groupID: groupID, on: connection)
+                } else {
+                    // The organizer is alone, so no name is taken.
+                    var random = SystemRandomNumberGenerator()
+                    let name = SecretNameGenerator.name(excluding: [], using: &random)
+                    try await memberships.setSecretName(groupID: groupID, userID: userID, to: name, on: connection)
+                }
+            }
+            try await groups.update(
+                id: groupID, name: changes.name, description: changes.description, budget: changes.budget,
+                exchangeDate: changes.exchangeDate, secretNames: request.secretNames, on: connection
+            )
+        }
+        logger.info(LogMessage.groupUpdated, metadata: [
+            LogKey.groupID: .string(groupID.wire), LogKey.fields: .array(Self.sentFields(request).map { .string($0) }),
+        ])
+        return GroupResponses.group(try await member(of: groupID, userID: userID))
+    }
+
+    /// The checked changes a `PATCH` asks for.
+    ///
+    /// - Throws: `APIError(.validationFailed)` listing every bad field.
+    static func changes(_ request: Components.Schemas.GroupUpdate, now: Date) throws(APIError) -> (
+        name: String?,
+        description: FieldChange<String>,
+        budget: FieldChange<(amountMinor: Int64, currency: String)>,
+        exchangeDate: String?
+    ) {
         let clear = Set(request.clear ?? [])
         var errors = FieldErrors()
 
@@ -121,34 +181,7 @@ struct GroupService: Sendable {
         }
         let exchangeDate = request.exchangeDate.map { GroupValidation.exchangeDate($0, now: now, into: &errors) }
         try errors.check()
-
-        try await postgres.withTransaction(logger: logger) { connection in
-            // Locked, so a join can't slip in between the member count and the change. The group
-            // can only be missing if it was deleted since the check above.
-            guard let group = try await groups.lock(id: groupID, on: connection) else { throw APIError(.notFound) }
-            let changesSecretNames = request.secretNames.map { $0 != group.secretNames } ?? false
-            if changesSecretNames {
-                guard try await memberships.count(groupID: groupID, on: connection) == 1 else {
-                    throw APIError(.settingLocked)
-                }
-                if request.secretNames == false {
-                    try await memberships.clearSecretNames(groupID: groupID, on: connection)
-                } else {
-                    // The organizer is alone, so no name is taken.
-                    var random = SystemRandomNumberGenerator()
-                    let name = SecretNameGenerator.name(excluding: [], using: &random)
-                    try await memberships.setSecretName(groupID: groupID, userID: userID, to: name, on: connection)
-                }
-            }
-            try await groups.update(
-                id: groupID, name: name, description: description, budget: budget, exchangeDate: exchangeDate,
-                secretNames: request.secretNames, on: connection
-            )
-        }
-        logger.info(LogMessage.groupUpdated, metadata: [
-            LogKey.groupID: .string(groupID.wire), LogKey.fields: .array(Self.sentFields(request).map { .string($0) }),
-        ])
-        return GroupResponses.group(try await member(of: groupID, userID: userID))
+        return (name, description, budget, exchangeDate)
     }
 
     /// The names of the fields a `PATCH` sent or cleared, for the log.

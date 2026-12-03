@@ -31,6 +31,7 @@ enum Database {
         CreateEmailChallenges(),
         CreateAppleTokens(),
         CreateGroups(),
+        CreateDraws(),
     ]
 
     static func makeMigrations() async -> DatabaseMigrations {

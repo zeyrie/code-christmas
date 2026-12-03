@@ -29,24 +29,4 @@ extension APIHandler {
     func approveJoinRequest(_ input: Operations.ApproveJoinRequest.Input) async throws -> Operations.ApproveJoinRequest.Output {
         throw APIError.notImplemented
     }
-
-    func listExclusions(_ input: Operations.ListExclusions.Input) async throws -> Operations.ListExclusions.Output {
-        throw APIError.notImplemented
-    }
-
-    func replaceExclusions(_ input: Operations.ReplaceExclusions.Input) async throws -> Operations.ReplaceExclusions.Output {
-        throw APIError.notImplemented
-    }
-
-    func drawGroup(_ input: Operations.DrawGroup.Input) async throws -> Operations.DrawGroup.Output {
-        throw APIError.notImplemented
-    }
-
-    func resetDraw(_ input: Operations.ResetDraw.Input) async throws -> Operations.ResetDraw.Output {
-        throw APIError.notImplemented
-    }
-
-    func getMyAssignment(_ input: Operations.GetMyAssignment.Input) async throws -> Operations.GetMyAssignment.Output {
-        throw APIError.notImplemented
-    }
 }

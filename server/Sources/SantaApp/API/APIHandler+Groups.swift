@@ -15,7 +15,7 @@ extension APIHandler {
         return id
     }
 
-    private var caller: UUID { RequestUser.authenticated.user.id }
+    var caller: UUID { RequestUser.authenticated.user.id }
 
     // MARK: Groups
 

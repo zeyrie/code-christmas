@@ -169,9 +169,10 @@ body not contains "codingPath"
 body not contains "underlying"
 
 # ======================================================================== Not built yet
-# The draw arrives in S6; until then its endpoints answer 501.
-POST {{base}}/v1/groups/00000000-0000-7000-8000-000000000000/draw
+# Push notifications arrive in S8; until then registering a device answers 501.
+PUT {{base}}/v1/devices
 Authorization: Bearer {{erin}}
+{"platform": "ios", "token": "abc"}
 HTTP 501
 [Asserts]
 jsonpath "$.code" == "not_implemented"

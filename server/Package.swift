@@ -81,6 +81,7 @@ let package = Package(
             dependencies: [
                 "SantaAPI",
                 "SMTPClient",
+                "DrawEngine",
                 .product(name: "Hummingbird", package: "hummingbird"),
                 .product(name: "PostgresNIO", package: "postgres-nio"),
                 .product(name: "PostgresMigrations", package: "postgres-migrations"),

@@ -1,0 +1,199 @@
+//
+//  DrawService.swift
+//  SecretSantaServer
+//
+//  Created by Abilash S on 03/12/26.
+//
+
+import DrawEngine
+import Foundation
+import Logging
+import PostgresNIO
+import SantaAPI
+
+/// Exclusions, the draw, its reset, and assignments (spec §5.3, §6.1–6.3, §6.5, §6.7).
+/// The matching itself is `DrawEngine`'s.
+struct DrawService: Sendable {
+    let postgres: PostgresClient
+    let groupService: GroupService
+    let groups: GroupStore
+    let memberships: MembershipStore
+    let draws: DrawStore
+    let wishlists: WishlistStore
+    let maxExclusions: Int
+    let timeSource: any TimeSource
+    let logger: Logger
+
+    // MARK: Exclusions
+
+    /// `GET /groups/{id}/exclusions` (organizer): the pairs, and whether the group can be drawn.
+    func exclusions(_ groupID: UUID, for userID: UUID) async throws -> Components.Schemas.ExclusionsResponse {
+        _ = try await groupService.organizer(of: groupID, userID: userID)
+        let members = try await memberships.memberIDs(groupID: groupID, on: postgres)
+        return Self.response(members: members, exclusions: try await draws.exclusions(groupID: groupID, on: postgres))
+    }
+
+    /// `PUT /groups/{id}/exclusions` (organizer, open groups): replaces every pair. Repeated and
+    /// reversed pairs mean the same pair. Saved even when it makes the draw impossible: the
+    /// draw check in the response says why (spec §6.7).
+    ///
+    /// - Throws: `APIError(.validationFailed)` for someone excluded from themselves, someone who
+    ///   isn't a member, or more than `maxExclusions` pairs; `.groupNotOpen` after the draw.
+    func replaceExclusions(
+        _ groupID: UUID,
+        with list: Components.Schemas.ExclusionList,
+        by userID: UUID
+    ) async throws -> Components.Schemas.ExclusionsResponse {
+        let (members, pairs) = try await postgres.withTransaction(logger: logger) { connection in
+            let group = try await groupService.lockForOrganizer(groupID, userID: userID, on: connection)
+            let members = try await memberships.memberIDs(groupID: groupID, on: connection)
+            let pairs = try Self.pairs(list, members: Set(members), maximum: maxExclusions)
+            guard group.state == .open else { throw APIError(.groupNotOpen) }
+            try await draws.replaceExclusions(groupID: groupID, with: pairs, on: connection)
+            return (members, pairs)
+        }
+        logger.info(LogMessage.exclusionsReplaced, metadata: [
+            LogKey.groupID: .string(groupID.wire), LogKey.count: "\(pairs.count)",
+        ])
+        return Self.response(members: members, exclusions: Array(pairs))
+    }
+
+    /// The pairs in `list`, merged and checked against the members.
+    ///
+    /// - Throws: `APIError(.validationFailed)` naming each bad pair by its position.
+    static func pairs(
+        _ list: Components.Schemas.ExclusionList,
+        members: Set<UUID>,
+        maximum: Int
+    ) throws(APIError) -> Set<StoredExclusion> {
+        var errors = FieldErrors()
+        var pairs = Set<StoredExclusion>()
+        for (index, exclusion) in list.exclusions.enumerated() {
+            let field = DrawField.exclusion(index)
+            guard let first = UUID(wire: exclusion.userA), let second = UUID(wire: exclusion.userB),
+                  members.contains(first), members.contains(second)
+            else {
+                errors.add(field, FieldErrorMessage.exclusionNotMembers)
+                continue
+            }
+            guard let pair = StoredExclusion(first, second) else {
+                errors.add(field, FieldErrorMessage.exclusionSelf)
+                continue
+            }
+            pairs.insert(pair)
+        }
+        if pairs.count > maximum { errors.add(DrawField.exclusions, FieldErrorMessage.tooManyExclusions(maximum)) }
+        try errors.check()
+        return pairs
+    }
+
+    // MARK: Draw
+
+    /// `POST /groups/{id}/draw` (organizer, open groups): draws everyone at once, in one
+    /// transaction with the group locked, so two draws can't both happen (spec §6.3).
+    ///
+    /// - Throws: `APIError(.groupNotOpen)` if it's already drawn, `.drawInfeasible` with the
+    ///   problems when no valid draw exists.
+    func draw(_ groupID: UUID, by userID: UUID) async throws -> Components.Schemas.Group {
+        let now = timeSource.now
+        let count = try await postgres.withTransaction(logger: logger) { connection in
+            let group = try await groupService.lockForOrganizer(groupID, userID: userID, on: connection)
+            guard group.state == .open else { throw APIError(.groupNotOpen) }
+            let graph = try await graph(groupID, on: connection)
+            let assignments: Assignments<UUID>
+            do throws(DrawFailure<UUID>) {
+                assignments = try DrawEngine.draw(graph)
+            } catch {
+                switch error {
+                case .infeasible(let problems):
+                    throw APIError(.drawInfeasible, drawProblems: problems.map(Self.problem))
+                }
+            }
+            try await draws.insertAssignments(groupID: groupID, giftees: assignments.gifteeBySanta, at: now, on: connection)
+            try await groups.markDrawn(id: groupID, at: now, on: connection)
+            return assignments.count
+        }
+        // Who gives to whom is never logged.
+        logger.info(LogMessage.groupDrawn, metadata: [LogKey.groupID: .string(groupID.wire), LogKey.count: "\(count)"])
+        return GroupResponses.group(try await groupService.member(of: groupID, userID: userID))
+    }
+
+    /// `DELETE /groups/{id}/draw` (organizer, drawn groups): deletes the assignments and opens
+    /// the group again (spec §6.5). Pending join requests become members here once they exist
+    /// (plan S7).
+    ///
+    /// - Throws: `APIError(.groupNotDrawn)` for an open group.
+    func reset(_ groupID: UUID, by userID: UUID) async throws -> Components.Schemas.Group {
+        try await postgres.withTransaction(logger: logger) { connection in
+            let group = try await groupService.lockForOrganizer(groupID, userID: userID, on: connection)
+            guard group.state == .drawn else { throw APIError(.groupNotDrawn) }
+            try await draws.deleteAssignments(groupID: groupID, on: connection)
+            try await groups.markOpen(id: groupID, on: connection)
+        }
+        logger.info(LogMessage.drawReset, metadata: [LogKey.groupID: .string(groupID.wire)])
+        return GroupResponses.group(try await groupService.member(of: groupID, userID: userID))
+    }
+
+    // MARK: Assignment
+
+    /// `GET /groups/{id}/assignment` (member, drawn groups): my giftee and their wishlist,
+    /// without anything that could link a secret name to a person (spec §5.6): no user ID,
+    /// item IDs or timestamps, and only the secret name in secret-names groups.
+    ///
+    /// - Throws: `APIError(.groupNotDrawn)` before the draw.
+    func assignment(_ groupID: UUID, for userID: UUID) async throws -> Components.Schemas.Assignment {
+        let view = try await groupService.member(of: groupID, userID: userID)
+        // Every member of a drawn group has an assignment, written with the draw.
+        guard view.group.state == .drawn, let giftee = try await draws.giftee(groupID: groupID, giverID: userID, on: postgres) else {
+            throw APIError(.groupNotDrawn)
+        }
+        let items = try await wishlists.items(groupID: groupID, userID: giftee.userID, on: postgres)
+        let secret = view.group.secretNames
+        return Components.Schemas.Assignment(
+            // Every member of a secret-names group has a secret name (spec §5.6).
+            gifteeName: secret ? giftee.secretName! : giftee.displayName,
+            isSecretName: secret,
+            wishlist: items.map { .init(title: $0.title, url: $0.url, note: $0.note) }
+        )
+    }
+
+    // MARK: Helpers
+
+    /// The current members and exclusions, as the draw engine takes them.
+    private func graph(_ groupID: UUID, on connection: PostgresConnection) async throws -> DrawGraph<UUID> {
+        let members = try await memberships.memberIDs(groupID: groupID, on: connection)
+        let exclusions = try await draws.exclusions(groupID: groupID, on: connection)
+        return Self.graph(members: members, exclusions: exclusions)
+    }
+
+    /// Exclusions only ever name members (the database removes them with the member), so the
+    /// graph is always valid.
+    static func graph(members: [UUID], exclusions: [StoredExclusion]) -> DrawGraph<UUID> {
+        try! DrawGraph(members: members, exclusions: exclusions.map { ($0.userLow, $0.userHigh) })
+    }
+
+    static func response(members: [UUID], exclusions: [StoredExclusion]) -> Components.Schemas.ExclusionsResponse {
+        let sorted = exclusions.sorted { ($0.userLow.uuidString, $0.userHigh.uuidString) < ($1.userLow.uuidString, $1.userHigh.uuidString) }
+        let check = DrawEngine.check(graph(members: members, exclusions: sorted))
+        return Components.Schemas.ExclusionsResponse(
+            exclusions: sorted.map { .init(userA: $0.userLow.wire, userB: $0.userHigh.wire) },
+            drawCheck: .init(drawable: check.isDrawable, problems: check.problems.map(problem))
+        )
+    }
+
+    static func problem(_ problem: DrawProblem<UUID>) -> Components.Schemas.DrawProblem {
+        let code: Components.Schemas.DrawProblem.CodePayload = switch problem {
+        case .notEnoughMembers: .notEnoughMembers
+        case .memberFullyExcluded: .memberFullyExcluded
+        case .noValidDraw: .noValidDraw
+        }
+        return .init(code: code, memberIds: problem.memberIDs.map(\.wire))
+    }
+}
+
+/// Field names in exclusion errors.
+enum DrawField {
+    static let exclusions = "exclusions"
+
+    static func exclusion(_ index: Int) -> String { "\(exclusions)[\(index)]" }
+}

@@ -69,6 +69,14 @@ struct MembershipStore: Sendable {
         }
     }
 
+    /// The group's members, by user ID.
+    func memberIDs(groupID: UUID, on db: some QueryRunner) async throws -> [UUID] {
+        try await db.run(
+            "SELECT user_id FROM memberships WHERE group_id = \(groupID) ORDER BY user_id",
+            logger: logger
+        ).decode(UUID.self).collect()
+    }
+
     func count(groupID: UUID, on db: some QueryRunner) async throws -> Int {
         try await db.run("SELECT count(*) FROM memberships WHERE group_id = \(groupID)", logger: logger)
             .decode(Int.self).collect()[0]

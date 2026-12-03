@@ -97,10 +97,9 @@ struct WishlistService: Sendable {
     ///
     /// - Throws: `APIError(.rateLimited)` with `Retry-After` within a day of the last reminder.
     func remind(_ groupID: UUID, by userID: UUID) async throws {
-        _ = try await groupService.organizer(of: groupID, userID: userID)
         let now = timeSource.now
         let recipients: Int = try await postgres.withTransaction(logger: logger) { connection in
-            guard let group = try await groups.lock(id: groupID, on: connection) else { throw APIError(.notFound) }
+            let group = try await groupService.lockForOrganizer(groupID, userID: userID, on: connection)
             if let last = group.lastReminderAt, now < last.addingTimeInterval(GroupRules.reminderInterval) {
                 throw APIError(
                     .rateLimited,

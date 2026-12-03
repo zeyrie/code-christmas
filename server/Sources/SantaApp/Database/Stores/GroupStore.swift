@@ -122,6 +122,30 @@ struct GroupStore: Sendable {
         ).decode(Row.self).collect().first.map(Self.decode)
     }
 
+    /// The group with this invite code, locked like `lock(id:on:)`.
+    func lock(inviteCode: String, on connection: PostgresConnection) async throws -> StoredGroup? {
+        try await connection.run(
+            "SELECT \(unescaped: Self.columns) FROM groups g WHERE g.invite_code = \(inviteCode) FOR UPDATE",
+            logger: logger
+        ).decode(Row.self).collect().first.map(Self.decode)
+    }
+
+    /// Marks the group drawn at `now`.
+    func markDrawn(id: UUID, at now: Date, on db: some QueryRunner) async throws {
+        _ = try await db.run(
+            "UPDATE groups SET state = 'drawn', drawn_at = \(now) WHERE id = \(id)",
+            logger: logger
+        ).collect()
+    }
+
+    /// Opens the group again after a draw.
+    func markOpen(id: UUID, on db: some QueryRunner) async throws {
+        _ = try await db.run(
+            "UPDATE groups SET state = 'open', drawn_at = NULL WHERE id = \(id)",
+            logger: logger
+        ).collect()
+    }
+
     /// The group as the member `userID` sees it, or nil if they aren't a member.
     func find(id: UUID, forMember userID: UUID, on db: some QueryRunner) async throws -> GroupForMember? {
         try await forMember(userID, onlyGroup: id, on: db).first

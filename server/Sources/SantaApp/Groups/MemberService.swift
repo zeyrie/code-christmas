@@ -50,19 +50,22 @@ struct MemberService: Sendable {
     ///   for an unwanted or bad secret name, `.secretNameTaken`, or what `lookUp` throws. In a
     ///   secret-names group, a name left out is generated.
     func join(code typed: String, secretName raw: String?, userID: UUID) async throws -> Components.Schemas.Group {
-        let found = try await lookUp(code: typed, for: userID)
-        var errors = FieldErrors()
-        let secretName = GroupValidation.secretName(
-            raw, groupUsesSecretNames: found.group.secretNames, field: GroupField.secretName, into: &errors
-        )
-        try errors.check()
-
-        let groupID = found.group.id
         let now = timeSource.now
+        try await checkLookupLimit(for: userID, now: now)
+        let joined: UUID?
         do {
-            try await postgres.withTransaction(logger: logger) { connection in
+            joined = try await postgres.withTransaction(logger: logger) { connection -> UUID? in
                 // Locked, so concurrent joins can't overfill the group or race the organizer.
-                guard let group = try await groups.lock(id: groupID, on: connection) else { throw APIError(.notFound) }
+                guard let code = InviteCode.normalize(typed), let group = try await groups.lock(inviteCode: code, on: connection) else {
+                    return nil
+                }
+                let groupID = group.id
+                var errors = FieldErrors()
+                var secretName = GroupValidation.secretName(
+                    raw, groupUsesSecretNames: group.secretNames, field: GroupField.secretName, into: &errors
+                )
+                try errors.check()
+                // Joining a drawn group creates a join request: plan S7.
                 guard group.state == .open else { throw APIError.notImplemented }
                 if try await memberships.find(groupID: groupID, userID: userID, on: connection) != nil {
                     throw APIError(.alreadyMember)
@@ -71,16 +74,20 @@ struct MemberService: Sendable {
                     throw APIError(.groupFull)
                 }
                 // Chosen while the group is locked, so concurrent joins can't get the same one.
-                var secretName = secretName
                 if group.secretNames, secretName == nil {
                     secretName = try await Self.generatedName(in: groupID, memberships: memberships, on: connection)
                 }
                 try await memberships.insert(
                     groupID: groupID, userID: userID, role: .member, secretName: secretName, joinedAt: now, on: connection
                 )
+                return groupID
             }
         } catch {
             throw Self.unwrap(error)
+        }
+        guard let groupID = joined else {
+            try await recordFailedLookup(for: userID, now: now)
+            throw APIError(.notFound)
         }
         logger.info(LogMessage.memberJoined, metadata: [LogKey.groupID: .string(groupID.wire)])
         return GroupResponses.group(try await groupService.member(of: groupID, userID: userID))
@@ -89,6 +96,17 @@ struct MemberService: Sendable {
     /// The group behind a typed invite code, counting unknown codes against the caller's limit.
     private func lookUp(code typed: String, for userID: UUID) async throws -> GroupByInvite {
         let now = timeSource.now
+        try await checkLookupLimit(for: userID, now: now)
+        guard let code = InviteCode.normalize(typed), let found = try await groups.find(inviteCode: code, on: postgres) else {
+            try await recordFailedLookup(for: userID, now: now)
+            throw APIError(.notFound)
+        }
+        return found
+    }
+
+    /// - Throws: `APIError(.rateLimited)` with `Retry-After` once the caller has looked up the
+    ///   configured number of unknown codes in an hour.
+    private func checkLookupLimit(for userID: UUID, now: Date) async throws {
         let failures = try await rateLimits.count(
             .failedInviteLookup, key: userID.wire, since: now.addingTimeInterval(-GroupRules.inviteLookupWindow), on: postgres
         )
@@ -97,12 +115,11 @@ struct MemberService: Sendable {
             logger.notice(LogMessage.inviteLookupRateLimited, metadata: [LogKey.retryAfter: "\(retryAfter)"])
             throw APIError(.rateLimited, retryAfter: retryAfter)
         }
-        guard let code = InviteCode.normalize(typed), let found = try await groups.find(inviteCode: code, on: postgres) else {
-            try await rateLimits.record(.failedInviteLookup, key: userID.wire, at: now, on: postgres)
-            logger.info(LogMessage.inviteLookupFailed)
-            throw APIError(.notFound)
-        }
-        return found
+    }
+
+    private func recordFailedLookup(for userID: UUID, now: Date) async throws {
+        try await rateLimits.record(.failedInviteLookup, key: userID.wire, at: now, on: postgres)
+        logger.info(LogMessage.inviteLookupFailed)
     }
 
     // MARK: Members
@@ -122,15 +139,15 @@ struct MemberService: Sendable {
     /// - Throws: `APIError(.organizerCannotLeave)`, `.forbidden` when a member tries to remove
     ///   someone else, or `.notFound` when the target isn't a member.
     func remove(_ targetID: UUID, from groupID: UUID, by userID: UUID) async throws {
-        let view = try await groupService.member(of: groupID, userID: userID)
         let leaving = targetID == userID
-        if leaving {
-            guard view.myRole != .organizer else { throw APIError(.organizerCannotLeave) }
-        } else {
-            guard view.myRole == .organizer else { throw APIError(.forbidden) }
-        }
         try await postgres.withTransaction(logger: logger) { connection in
-            guard let group = try await groups.lock(id: groupID, on: connection) else { throw APIError(.notFound) }
+            let (group, me) = try await groupService.lockForMember(groupID, userID: userID, on: connection)
+            if leaving {
+                guard me.role != .organizer else { throw APIError(.organizerCannotLeave) }
+            } else {
+                guard me.role == .organizer else { throw APIError(.forbidden) }
+            }
+            // Leaving a drawn group repairs the draw: plan S7.
             guard group.state == .open else { throw APIError.notImplemented }
             guard try await memberships.find(groupID: groupID, userID: targetID, on: connection) != nil else {
                 throw APIError(.notFound)
@@ -152,9 +169,7 @@ struct MemberService: Sendable {
     func setSecretName(_ raw: String, in groupID: UUID, for userID: UUID) async throws -> Components.Schemas.Group {
         do {
             try await postgres.withTransaction(logger: logger) { connection in
-                guard let group = try await groups.lock(id: groupID, on: connection),
-                      try await memberships.find(groupID: groupID, userID: userID, on: connection) != nil
-                else { throw APIError(.notFound) }
+                let group = try await groupService.lockForMember(groupID, userID: userID, on: connection).group
                 var errors = FieldErrors()
                 let name = GroupValidation.secretName(
                     raw, groupUsesSecretNames: group.secretNames, field: GroupField.secretName, into: &errors

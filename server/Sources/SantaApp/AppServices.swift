@@ -33,6 +33,8 @@ struct AppServices: Sendable {
     let groups: GroupService
     let members: MemberService
     let wishlists: WishlistService
+    let drawStore: DrawStore
+    let draws: DrawService
 
     /// - Parameters:
     ///   - emailSender: Overrides the sender `config.email.sender` names; tests pass one that
@@ -144,6 +146,13 @@ struct AppServices: Sendable {
         self.wishlists = WishlistService(
             postgres: postgres, groupService: groupService, groups: groupStore, memberships: membershipStore,
             wishlists: wishlistStore, timeSource: timeSource, logger: groupsLogger
+        )
+        let drawStore = DrawStore(logger: database)
+        self.drawStore = drawStore
+        self.draws = DrawService(
+            postgres: postgres, groupService: groupService, groups: groupStore, memberships: membershipStore,
+            draws: drawStore, wishlists: wishlistStore, maxExclusions: config.limits.maxExclusions,
+            timeSource: timeSource, logger: groupsLogger
         )
     }
 

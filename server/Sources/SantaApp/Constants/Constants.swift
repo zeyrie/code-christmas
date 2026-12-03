@@ -101,6 +101,9 @@ enum LogMessage {
     static let wishlistItemReplaced: Logger.Message = "Wishlist item replaced"
     static let wishlistItemDeleted: Logger.Message = "Wishlist item deleted"
     static let wishlistReminderSent: Logger.Message = "Wishlist reminder requested"
+    static let exclusionsReplaced: Logger.Message = "Exclusions replaced"
+    static let groupDrawn: Logger.Message = "Group drawn"
+    static let drawReset: Logger.Message = "Draw reset"
     // users
     static let profileUpdated: Logger.Message = "Profile updated"
     static let profileUpdateRejected: Logger.Message = "Profile update rejected"
@@ -128,6 +131,10 @@ enum FieldErrorMessage {
     static let exchangeDatePast = "Can't be in the past."
     static let secretName = "Must be 1 to 30 characters after trimming."
     static let suggestionCount = "Must be 1 to 10."
+    static let exclusionNotMembers = "Both people must be members of the group."
+    static let exclusionSelf = "A member can't be excluded from themselves."
+
+    static func tooManyExclusions(_ maximum: Int) -> String { "At most \(maximum) pairs." }
     static let secretNameNotUsed = "This group doesn't use secret names."
     static let clearAndSet = "Can't both set and clear the same field."
     static let wishlistTitle = "Must be 1 to 200 characters after trimming."

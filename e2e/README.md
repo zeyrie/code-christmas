@@ -8,8 +8,9 @@ its API, as a person would read them; the server has nothing test-only.
 |---|---|
 | `auth.hurl` | Magic link and code, newest email only, the landing page, onboarding, refresh rotation and reuse, logout, credentials, providers |
 | `groups.hurl` | Create, validate, list, edit (partial, all-or-nothing, `clear`), invite code rotation, delete |
-| `membership.hurl` | Invites as typed, joining, the member list, who may do what, leaving and removal, secret names |
+| `membership.hurl` | Invites as typed, joining, the member list, who may do what, leaving and removal, secret names and suggestions |
 | `wishlists.hurl` | Own wishlist only, validation, replace, 50 items, `hasWishlist`, reminders |
+| `draw.hurl` | Exclusions (merging, validation, saved when impossible), draw check, the draw, assignments without identifying details, reset and redraw, secret-names assignments |
 | `limits.hurl` | Sign-in starts per address, unknown invite codes per user |
 | `errors.hurl` | The problem format, unreadable and oversized bodies, wrong methods, `HEAD` |
 | `proxy.hurl` | A forged `X-Forwarded-For` can't dodge the per-client limit (against the proxy-check server) |
