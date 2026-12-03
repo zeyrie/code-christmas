@@ -104,7 +104,14 @@ let package = Package(
                 .product(name: "Hummingbird", package: "hummingbird"),
                 .product(name: "Configuration", package: "swift-configuration"),
             ],
-            swiftSettings: swiftSettings
+            swiftSettings: swiftSettings,
+            linkerSettings: [
+                // The static Linux build links musl, which gives new threads a 128 KiB stack
+                // unless the binary asks for more; Swift's concurrency threads outgrow that,
+                // and the server crashed at startup. Ask for 8 MiB, glibc's default. It's
+                // address space, used only as needed.
+                .unsafeFlags(["-Xlinker", "-z", "-Xlinker", "stack-size=8388608"], .when(platforms: [.linux])),
+            ]
         ),
         .testTarget(
             name: "SantaAppTests",
