@@ -62,7 +62,10 @@ extension APIHandler {
         case .json(let request): secretName = request.secretName
         case nil: secretName = nil
         }
-        return .ok(.init(body: .json(try await services.members.join(code: input.path.code, secretName: secretName, userID: caller))))
+        switch try await services.members.join(code: input.path.code, secretName: secretName, userID: caller) {
+        case .joined(let group): return .ok(.init(body: .json(group)))
+        case .pending: return .accepted(.init(body: .json(.init(status: .pending))))
+        }
     }
 
     func listMembers(_ input: Operations.ListMembers.Input) async throws -> Operations.ListMembers.Output {

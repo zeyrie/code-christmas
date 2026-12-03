@@ -356,10 +356,10 @@ HTTP 409
 [Asserts]
 jsonpath "$.code" == "group_not_open"
 
-# Joining and leaving a drawn group arrive with S7.
+# Leaving a drawn group repairs the draw (requests.hurl covers it in full).
 DELETE {{base}}/v1/groups/{{group}}/members/{{dan_id}}
 Authorization: Bearer {{dan}}
-HTTP 501
+HTTP 204
 
 # ======================================================================== Reset
 DELETE {{base}}/v1/groups/{{group}}/draw

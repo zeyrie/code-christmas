@@ -34,6 +34,7 @@ struct AppServices: Sendable {
     let members: MemberService
     let wishlists: WishlistService
     let drawStore: DrawStore
+    let joinRequestStore: JoinRequestStore
     let draws: DrawService
 
     /// - Parameters:
@@ -138,22 +139,26 @@ struct AppServices: Sendable {
         self.wishlistStore = wishlistStore
         self.rateLimitStore = rateLimitStore
         self.groups = groupService
-        self.members = MemberService(
+        let drawStore = DrawStore(logger: database)
+        let joinRequestStore = JoinRequestStore(logger: database)
+        let draws = DrawService(
             postgres: postgres, groupService: groupService, groups: groupStore, memberships: membershipStore,
-            rateLimits: rateLimitStore, maxMembers: config.limits.maxMembers,
+            draws: drawStore, wishlists: wishlistStore, requests: joinRequestStore, maxMembers: config.limits.maxMembers,
+            maxExclusions: config.limits.maxExclusions, timeSource: timeSource, logger: groupsLogger
+        )
+        self.drawStore = drawStore
+        self.joinRequestStore = joinRequestStore
+        self.draws = draws
+        self.members = MemberService(
+            postgres: postgres, groupService: groupService, draws: draws, groups: groupStore, memberships: membershipStore,
+            requests: joinRequestStore, rateLimits: rateLimitStore, maxMembers: config.limits.maxMembers,
             failedInviteLookups: config.limits.failedInviteLookups, timeSource: timeSource, logger: groupsLogger
         )
         self.wishlists = WishlistService(
             postgres: postgres, groupService: groupService, groups: groupStore, memberships: membershipStore,
             wishlists: wishlistStore, timeSource: timeSource, logger: groupsLogger
         )
-        let drawStore = DrawStore(logger: database)
-        self.drawStore = drawStore
-        self.draws = DrawService(
-            postgres: postgres, groupService: groupService, groups: groupStore, memberships: membershipStore,
-            draws: drawStore, wishlists: wishlistStore, maxExclusions: config.limits.maxExclusions,
-            timeSource: timeSource, logger: groupsLogger
-        )
+
     }
 
     /// The sender `EMAIL_SENDER` names.

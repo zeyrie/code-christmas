@@ -287,7 +287,7 @@ struct DrawTests {
         }
     }
 
-    @Test("After the draw: exclusions and secret names are fixed; joining and leaving wait for plan S7; details stay editable")
+    @Test("After the draw: exclusions and secret names are fixed, joining asks the organizer, and details stay editable")
     func drawnGroup() async throws {
         try await withAuthHarness { harness in
             let party = try await harness.party(["Ann", "Bob", "Cy"], secretNames: true)
@@ -299,9 +299,7 @@ struct DrawTests {
                 try await harness.send(.put, Endpoint.secretName(party.groupID), token: bob.token, json: Components.Schemas.SecretNameRequest(secretName: "Comet")),
                 .conflict, .groupNotOpen
             )
-            SessionTests.expectStatus(try await harness.join(party.group.inviteCode, token: try await harness.user("Dee"), secretName: "Dee"), .notImplemented, .notImplemented)
-            SessionTests.expectStatus(try await harness.send(.delete, Endpoint.member(party.groupID, bob.id), token: bob.token), .notImplemented, .notImplemented)
-            SessionTests.expectStatus(try await harness.send(.delete, Endpoint.member(party.groupID, bob.id), token: party.organizer.token), .notImplemented, .notImplemented)
+            SessionTests.expectStatus(try await harness.join(party.group.inviteCode, token: try await harness.user("Dee"), secretName: "Dee"), .accepted)
 
             SessionTests.expectStatus(try await harness.send(.patch, Endpoint.group(party.groupID), token: party.organizer.token, json: Components.Schemas.GroupUpdate(name: "Renamed")), .ok)
             SessionTests.expectStatus(try await harness.addItem("Socks", to: party.groupID, token: bob.token), .created)

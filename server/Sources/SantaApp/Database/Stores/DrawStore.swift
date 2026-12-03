@@ -68,6 +68,26 @@ struct DrawStore: Sendable {
         ).collect()
     }
 
+    /// Replaces every assignment in the group: after a newcomer is slotted in, or a member
+    /// leaves (spec §5.4, §6.4).
+    func replaceAssignments(groupID: UUID, giftees: [UUID: UUID], at now: Date, on db: some QueryRunner) async throws {
+        try await deleteAssignments(groupID: groupID, on: db)
+        try await insertAssignments(groupID: groupID, giftees: giftees, at: now, on: db)
+    }
+
+    /// Adds exclusions to the ones the group has.
+    func addExclusions(groupID: UUID, _ pairs: Set<StoredExclusion>, on db: some QueryRunner) async throws {
+        let ordered = Array(pairs)
+        _ = try await db.run(
+            """
+            INSERT INTO exclusions (group_id, user_low, user_high)
+            SELECT \(groupID), low, high FROM unnest(\(ordered.map(\.userLow))::uuid[], \(ordered.map(\.userHigh))::uuid[]) AS p (low, high)
+            ON CONFLICT DO NOTHING
+            """,
+            logger: logger
+        ).collect()
+    }
+
     func deleteAssignments(groupID: UUID, on db: some QueryRunner) async throws {
         _ = try await db.run("DELETE FROM assignments WHERE group_id = \(groupID)", logger: logger).collect()
     }

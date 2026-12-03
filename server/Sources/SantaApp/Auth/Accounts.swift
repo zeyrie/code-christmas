@@ -148,6 +148,5 @@ extension Error {
 
 /// Names of unique constraints and indexes that the server turns into specific errors.
 enum UniqueConstraint {
-    static let secretName = "memberships_secret_name"
     static let inviteCode = "groups_invite_code_key"
 }

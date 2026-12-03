@@ -412,7 +412,9 @@ apps show groups whose exchange date has passed under "Past".
    then any requests that don't fit stay pending.
    In an `open` group, the organizer approves a leftover request with no `mode` (the
    requester simply becomes a member, with `409 group_full` if there's still no room)
-   or declines it. `excludedUserIds` may still be sent.
+   or declines it; sending a `mode` there is a `400`. `excludedUserIds` may still be sent:
+   each must be a current member, at most `maxMembers` − 1 of them, and the group's
+   exclusions stay within `maxExclusions` (`400 validation_failed` otherwise).
 5. A requester isn't a member until approved. They can't see the group, and the group
    doesn't appear in `GET /groups`. `GET /invites/{code}` shows their status as `pending`.
 

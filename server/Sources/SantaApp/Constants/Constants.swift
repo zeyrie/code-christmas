@@ -104,6 +104,10 @@ enum LogMessage {
     static let exclusionsReplaced: Logger.Message = "Exclusions replaced"
     static let groupDrawn: Logger.Message = "Group drawn"
     static let drawReset: Logger.Message = "Draw reset"
+    static let drawRepaired: Logger.Message = "Draw repaired after a member left"
+    static let joinRequested: Logger.Message = "Join request created"
+    static let joinRequestDeclined: Logger.Message = "Join request declined"
+    static let joinRequestApproved: Logger.Message = "Join request approved"
     // users
     static let profileUpdated: Logger.Message = "Profile updated"
     static let profileUpdateRejected: Logger.Message = "Profile update rejected"
@@ -135,6 +139,11 @@ enum FieldErrorMessage {
     static let exclusionSelf = "A member can't be excluded from themselves."
 
     static func tooManyExclusions(_ maximum: Int) -> String { "At most \(maximum) pairs." }
+    static let modeRequired = "Required for a drawn group: insert or redraw."
+    static let modeUnwanted = "Only for drawn groups; leave it out for an open group."
+    static let excludedUserNotMember = "Must be a current member of the group."
+
+    static func tooManyExcludedUsers(_ maximum: Int) -> String { "At most \(maximum) members." }
     static let secretNameNotUsed = "This group doesn't use secret names."
     static let clearAndSet = "Can't both set and clear the same field."
     static let wishlistTitle = "Must be 1 to 200 characters after trimming."

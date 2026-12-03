@@ -17,16 +17,4 @@ extension APIHandler {
     func registerDevice(_ input: Operations.RegisterDevice.Input) async throws -> Operations.RegisterDevice.Output {
         throw APIError.notImplemented
     }
-
-    func listJoinRequests(_ input: Operations.ListJoinRequests.Input) async throws -> Operations.ListJoinRequests.Output {
-        throw APIError.notImplemented
-    }
-
-    func declineJoinRequest(_ input: Operations.DeclineJoinRequest.Input) async throws -> Operations.DeclineJoinRequest.Output {
-        throw APIError.notImplemented
-    }
-
-    func approveJoinRequest(_ input: Operations.ApproveJoinRequest.Input) async throws -> Operations.ApproveJoinRequest.Output {
-        throw APIError.notImplemented
-    }
 }
