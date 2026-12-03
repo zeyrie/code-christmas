@@ -44,6 +44,7 @@ enum DatabaseConstants {
 enum LogMessage {
     // server
     static let configured: Logger.Message = "Server configured"
+    static let serverStopped: Logger.Message = "Server stopped by an error; exiting for the orchestrator to restart it"
     static let emailLogMode: Logger.Message =
         "EMAIL_SENDER is log: emails, with their links and codes, are written to the log instead of sent. Never use this in production."
     static let smtpUnencrypted: Logger.Message =

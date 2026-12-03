@@ -27,7 +27,7 @@ image if the new one doesn't stay up. Run `e2e/run.sh` against the sandbox befor
 1. **Machine.** Pick a Dokploy deploy server. In its Traefik configuration, allow only TLS 1.3
    and enable HTTP/3; this applies to every app on that machine.
 2. **Postgres 18.** A Dokploy Postgres with no external port. Set up its daily backup to an
-   S3 destination, then restore one into a scratch database to prove it works (below).
+   S3 destination, then restore one to prove it works (below).
 3. **Email.** OpenShip's sending API: a sending key for the verified domain (Emails → Sending →
    Create API key). DKIM, the bounce domain and DMARC on the sending domain. (Any provider's
    SMTP submission server works too, with `EMAIL_SENDER=smtp` and `SMTP_*`.)
@@ -51,11 +51,33 @@ Leave every `LIMITS_*` at its default: the raised per-client limit is for the sa
    push, `/.well-known/apple-app-site-association` and `assetlinks.json` are served, and a
    phone can sign in and finish a draw.
 
+## Backups
+
+Dokploy writes each backup to `<database app name>/<prefix>/<time>.sql.gz` in the bucket; for
+production, `santa-postgres-dk2hhn/santa/`. A backup can be taken at any time with "Run
+manually" on the database's Backups tab.
+
 ## Restoring a backup
 
-Restore the latest backup into a scratch Dokploy Postgres (Dokploy's backup list has
-"Restore"), then point a throwaway server container at it and check `/v1/health` and that a
-known user's groups are there. Do this once after setting up backups, and after any change to them.
+Dokploy only restores a backup into the database it was taken from ("Backup file does not
+belong to this service" otherwise), so a restore replaces that database's contents.
+
+1. **Stop `santa-server`.** A restore drops and recreates every table. A server left running
+   sees its tables vanish: its job queue fails, and requests that land mid-restore are
+   written into, or lost from, the snapshot. (If it is left running anyway, it logs "Server
+   stopped by an error" and exits, and Dokploy starts it again once the tables are back.)
+2. On the database: **Backups → Restore**, the destination, the backup file, and database
+   `santa`. The log ends with "Restore completed successfully".
+3. **Start `santa-server`**, then check: `/v1/health` answers 204, the startup log has no
+   errors, the job scheduler reports the last scheduled date from before the backup, and a
+   sign-in email goes out (it reads and writes the restored tables).
+
+To rehearse without touching production's data, copy the file in the bucket to another
+database's folder (`<other app name>/<prefix>/`) and restore it there.
+
+Tested on 3 December 2026: a manual backup of production restored in place, with the server
+running, which is how the crash on vanished tables was found and turned into the logged exit
+above.
 
 ## The sandbox
 

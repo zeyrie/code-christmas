@@ -785,7 +785,14 @@ never looks the code up, so it says nothing about the group).
   later, when there's a reason). The image is a static Linux binary on Alpine, cross-compiled
   and smoke-tested on a Mac (`server/scripts/build-image.sh`), pushed to the private registry,
   and pulled by Dokploy; nothing is compiled on servers, and there is no CI. The runbook is
-  `server/deploy/README.md`.
+  `server/deploy/README.md`. The image holds x86-64 and arm64 builds (the sandbox is x86-64,
+  production arm64).
+- **Failure:** the HTTP server, the database client and the background jobs run as one
+  service group; if any of them fails, the server logs "Server stopped by an error" with the
+  error and exits with status 1, and the orchestrator (Docker Swarm under Dokploy) starts it
+  again. Configuration errors stop it at startup with a message saying what to fix.
+- **Restores:** Dokploy restores a backup only into the database it came from. Stop the
+  server first (runbook).
 - **Zoho Catalyst:** still to be evaluated. It is only viable if it can run a Swift
   binary or container *and* provide Postgres (its native Data Store is not Postgres).
 - **Email:** OpenShip's sending API from `no-reply@santa.zeyrie.com`, replies to
