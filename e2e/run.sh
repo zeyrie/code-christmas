@@ -17,6 +17,7 @@
 #
 # Environment:
 #   SANTA_BASE_URL     the API, default https://santa-sandbox.zeyrie.top
+#   SANTA_PROXY_URL    the proxy-check server (proxy.hurl), default https://santa-proxy.zeyrie.top
 #   MAILPIT_URL        the test mailbox, default https://santa-mail.zeyrie.top
 #   MAILPIT_USER       default santa
 #   MAILPIT_PASSWORD   required
@@ -27,6 +28,7 @@ set -eu
 
 HURL_IMAGE="ghcr.io/orange-opensource/hurl:8.1.0"
 BASE="${SANTA_BASE_URL:-https://santa-sandbox.zeyrie.top}"
+PROXY_BASE="${SANTA_PROXY_URL:-https://santa-proxy.zeyrie.top}"
 MAILPIT="${MAILPIT_URL:-https://santa-mail.zeyrie.top}"
 MAILPIT_USER="${MAILPIT_USER:-santa}"
 : "${MAILPIT_PASSWORD:?Set MAILPIT_PASSWORD to the test mailbox password}"
@@ -48,6 +50,7 @@ if [ "$#" -gt 0 ]; then FILES="$*"; else FILES="$(ls *.hurl)"; fi
 RUN="$(date -u +%Y%m%d%H%M%S)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
 day() { date -u -v"$1"d +%Y-%m-%d 2>/dev/null || date -u -d "$1 days" +%Y-%m-%d; }
 VARIABLES="base=$BASE
+proxy_base=$PROXY_BASE
 mailpit=$MAILPIT
 mailpit_user=$MAILPIT_USER
 run=$RUN
