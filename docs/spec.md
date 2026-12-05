@@ -800,8 +800,8 @@ never looks the code up, so it says nothing about the group).
   server first (runbook).
 - **Zoho Catalyst:** still to be evaluated. It is only viable if it can run a Swift
   binary or container *and* provide Postgres (its native Data Store is not Postgres).
-- **Email:** OpenShip's sending API from `no-reply@santa.zeyrie.com`, replies to
-  `hello@zeyrie.com`, with DKIM, a bounce domain for SPF, and DMARC on both domains. SMTP
+- **Email:** OpenShip's sending API from `no-reply@hushmas.app`, replies to
+  `hello@hushmas.app`, with DKIM, a bounce domain for SPF, and DMARC. SMTP
   submission stays supported for test mailboxes and other providers.
 - **Push:** APNs token-based auth (`.p8`), and FCM HTTP v1 with a service account.
 - **Environments:** local (Postgres in Apple `container`), the sandbox (Dokploy project
@@ -813,9 +813,10 @@ never looks the code up, so it says nothing about the group).
 ## 12. Open items (deferred until deploying to a test machine)
 Until then, every value below comes from configuration with local placeholders, and
 emails are written to the server log instead of being sent.
-- [x] Domain: `santa.zeyrie.com` for the API, links and pages; bundle ID and Android package
-  `com.zeyrie.santa`. The app's name is still open.
-- [x] Support email address: `hello@zeyrie.com`.
+- [x] Domain: `hushmas.app` for links and pages, `api.hushmas.app` for the API (`santa.zeyrie.com`
+  still answers, for links shared before the move); bundle ID and Android package
+  `com.zeyrie.santa`. The app's name is Hushmas.
+- [x] Support email address: `hello@hushmas.app`.
 - [ ] Terms of service and privacy policy text (the terms version feeds §3.2).
 - [x] Hosting: Dokploy with Traefik, Postgres 18, Dokploy backups (§8, §11). Zoho Catalyst
   isn't pursued.
