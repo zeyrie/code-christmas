@@ -203,7 +203,7 @@ enum DrawEmail {
             textBody: """
                 The names for \(groupName) have been drawn.
 
-                Open Secret Santa to see who you're buying for, and what's on their wishlist.
+                Open Hushmas to see who you're buying for, and what's on their wishlist.
                 """
         )
     }

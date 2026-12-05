@@ -1,4 +1,4 @@
-# Secret Santa: Product & Server Specification (v1)
+# Hushmas: Product & Server Specification (v1)
 
 Status: **Final (v1), revised after review** · Last updated: 2026-11-30
 
@@ -9,7 +9,7 @@ This document is the source of truth for v1 behaviour. The API contract lives in
 
 ## 1. Overview
 
-A Secret Santa app: an organizer creates a group, friends join through an invite,
+Hushmas is a Secret Santa app: an organizer creates a group, friends join through an invite,
 each person writes a wishlist, the server draws who-gives-to-whom, and each
 participant sees only their own giftee and that person's wishlist.
 

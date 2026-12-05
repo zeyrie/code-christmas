@@ -287,7 +287,7 @@ public struct AppConfig: Sendable {
         enum Email {
             static let sender = EmailSenderKind.log.rawValue
             static let fromAddress = "no-reply@santa.localhost"
-            static let fromName = "Secret Santa"
+            static let fromName = "Hushmas"
         }
 
         enum SMTP {

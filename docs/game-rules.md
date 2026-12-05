@@ -1,4 +1,4 @@
-# Secret Santa: How the Game Works
+# Hushmas: How the Game Works
 
 A short guide to the rules of the app, for players and organizers.
 

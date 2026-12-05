@@ -54,7 +54,7 @@ GET {{mailpit}}/api/v1/message/{{first_message}}
 {{mailpit_user}}: {{mailpit_password}}
 HTTP 200
 [Asserts]
-jsonpath "$.Subject" == "Your Secret Santa sign-in link"
+jsonpath "$.Subject" == "Your Hushmas sign-in link"
 jsonpath "$.To[0].Address" == "auth-ann-{{run}}@example.com"
 jsonpath "$.Text" contains "{{base}}/auth/email?t="
 

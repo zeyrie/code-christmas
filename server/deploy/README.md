@@ -25,7 +25,7 @@ To release:
 
    ```sh
    git checkout development && git pull
-   git tag -a server-v0.1.0-beta.2 -m "Secret Santa server 0.1.0-beta.2" && git push origin server-v0.1.0-beta.2
+   git tag -a server-v0.1.0-beta.2 -m "Hushmas server 0.1.0-beta.2" && git push origin server-v0.1.0-beta.2
    scripts/db.sh start                                  # the smoke test uses it
    scripts/build-image.sh --push
    ```

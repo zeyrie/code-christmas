@@ -20,14 +20,14 @@ enum LandingPage {
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="robots" content="noindex">
-        <title>Sign in to Secret Santa</title>
+        <title>Sign in to Hushmas</title>
         <style>
         body { font-family: -apple-system, system-ui, sans-serif; max-width: 32rem; margin: 4rem auto; padding: 0 1.5rem; line-height: 1.5; }
         </style>
         </head>
         <body>
-        <h1>Open Secret Santa to sign in</h1>
-        <p>This link signs you in through the Secret Santa app. Open it on the phone where the app is installed.</p>
+        <h1>Open Hushmas to sign in</h1>
+        <p>This link signs you in through the Hushmas app. Open it on the phone where the app is installed.</p>
         <p>On another device? Open the app and enter the 6-digit code from the same email.</p>
         </body>
         </html>
