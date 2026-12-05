@@ -49,7 +49,7 @@ One screen whose content follows the group's state (§5.2).
 
 - **Notifications permission:** asked at a moment it makes sense (after creating or joining a
   first group), never at launch; the device token is registered after. `PUT /devices`.
-- **Links:** `https://santa.zeyrie.com/auth/email?t=…` (1.3) and `/join/{code}` (2.3) open the
+- **Links:** `https://hushmas.app/auth/email?t=…` (1.3) and `/join/{code}` (2.3) open the
   app when it's installed.
 - **Errors and empty states:** offline, the server's problem responses (§10), and each list's
   empty state.
