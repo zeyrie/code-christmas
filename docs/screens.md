@@ -1,4 +1,4 @@
-# Secret Santa: App Screens
+# Hushmas: App Screens
 
 The screens of the v1 apps, iOS and Android alike, with what each shows and the API it uses
 (spec §10.1). Behaviour lives in the spec; this lists where it appears. Both apps support light
