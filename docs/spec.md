@@ -813,9 +813,8 @@ never looks the code up, so it says nothing about the group).
 ## 12. Open items (deferred until deploying to a test machine)
 Until then, every value below comes from configuration with local placeholders, and
 emails are written to the server log instead of being sent.
-- [x] Domain: `hushmas.app` for links and pages, `api.hushmas.app` for the API (`santa.zeyrie.com`
-  still answers, for links shared before the move); bundle ID and Android package
-  `com.zeyrie.santa`. The app's name is Hushmas.
+- [x] Domain: `hushmas.app` for links and pages, `api.hushmas.app` for the API; bundle ID and
+  Android package `com.zeyrie.santa`. The app's name is Hushmas.
 - [x] Support email address: `hello@hushmas.app`.
 - [ ] Terms of service and privacy policy text (the terms version feeds §3.2).
 - [x] Hosting: Dokploy with Traefik, Postgres 18, Dokploy backups (§8, §11). Zoho Catalyst
