@@ -37,14 +37,14 @@ struct InvitePage: Sendable {
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <meta name="robots" content="noindex">
-            <title>Join a Secret Santa group</title>
+            <title>Join a Hushmas group</title>
             <style>
             body { font-family: -apple-system, system-ui, sans-serif; max-width: 32rem; margin: 4rem auto; padding: 0 1.5rem; line-height: 1.5; }
             </style>
             </head>
             <body>
-            <h1>You're invited to a Secret Santa group</h1>
-            <p>Open this link on your phone with the Secret Santa app installed, and it opens the invite.</p>
+            <h1>You're invited to a Hushmas group</h1>
+            <p>Open this link on your phone with the Hushmas app installed, and it opens the invite.</p>
             \(codeLine)
             \(stores)
             </body>

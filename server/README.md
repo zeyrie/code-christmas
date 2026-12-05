@@ -1,4 +1,4 @@
-# Secret Santa server
+# Hushmas server
 
 Swift 6.4 (tools version 6.4, Swift 6 language mode), Hummingbird 2, Postgres 18.
 The production host needs a Swift 6.4 toolchain too. Behaviour: [`docs/spec.md`](../docs/spec.md).
@@ -132,7 +132,7 @@ Read from environment variables. Defaults suit local development.
 | `GOOGLE_CLIENT_IDS` | none (Google sign-in off). Accepted ID-token audiences: the iOS client ID and the server client ID Android uses, comma-separated. |
 | `APPLE_BUNDLE_IDS` / `APPLE_TEAM_ID` / `APPLE_KEY_ID` / `APPLE_PRIVATE_KEY` | none (Sign in with Apple off). All four or none: a partial set stops the server. The private key is the `.p8` PEM; newlines may be written as `\n`. |
 | `EMAIL_SENDER` | `log`: writes emails, link and code included, to the log. Local work only; the server warns at startup. `smtp`: submits them to the `SMTP_*` server. `openship`: sends through OpenShip's API. |
-| `EMAIL_FROM_ADDRESS` / `EMAIL_FROM_NAME` | `no-reply@santa.localhost` / `Secret Santa`. OpenShip's API takes a bare address, so it doesn't use the name. |
+| `EMAIL_FROM_ADDRESS` / `EMAIL_FROM_NAME` | `no-reply@santa.localhost` / `Hushmas`. OpenShip's API takes a bare address, so it doesn't use the name. |
 | `EMAIL_REPLY_TO` | none: where replies go, for a `From` address without an inbox |
 | `OPENSHIP_MAIL_API_KEY` | none; required for `openship`. A sending key for the `From` address's domain. Secret. |
 | `PUSH_APNS_TEAM_ID` / `PUSH_APNS_KEY_ID` / `PUSH_APNS_PRIVATE_KEY` / `PUSH_APNS_TOPIC` | none: all four turn on APNs (the `.p8` key's PEM, newlines may be `\n`; the topic is the iOS bundle ID). Partly set stops the server. |

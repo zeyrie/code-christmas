@@ -55,7 +55,7 @@ struct LogEmailSender: EmailSender {
 
 /// The magic-link email (spec §4.4). English only in v1 (spec §9).
 enum MagicLinkEmail {
-    static let subject = "Your Secret Santa sign-in link"
+    static let subject = "Your Hushmas sign-in link"
 
     static func message(to email: String, link: String, code: String) -> EmailMessage {
         let minutes = Int(EmailRules.challengeLifetime / 60)
@@ -63,7 +63,7 @@ enum MagicLinkEmail {
             to: email,
             subject: subject,
             textBody: """
-                Tap this link on your phone to sign in to Secret Santa:
+                Tap this link on your phone to sign in to Hushmas:
 
                 \(link)
 

@@ -1,9 +1,9 @@
 openapi: 3.0.3
 info:
-  title: Secret Santa API
+  title: Hushmas API
   version: 0.1.0
   description: |
-    API for the Secret Santa iOS and Android apps.
+    API for the Hushmas iOS and Android apps.
     Behaviour is specified in docs/spec.md; keep both in sync.
 
     Errors use RFC 9457 `application/problem+json` with a machine-readable `code`.
