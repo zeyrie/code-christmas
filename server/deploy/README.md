@@ -17,7 +17,7 @@ Releases are git tags `server-v<semver>` on `development`, and images are named 
 Pre-releases are numbered (`-beta.1`, `-beta.2`, …) so they sort; a plain `0.1.0` is newer than
 all of them. The image carries the version in its OCI labels and as `SANTA_VERSION`, the server
 logs it at startup, and `/v1/health` returns it as `Santa-Version`, so
-`curl -sI https://santa.zeyrie.com/v1/health` says what production runs.
+`curl -sI https://api.hushmas.app/v1/health` says what production runs.
 
 To release:
 
@@ -39,7 +39,7 @@ To release:
 4. **Check what is live:**
 
    ```sh
-   curl -sI https://santa.zeyrie.com/v1/health | grep -i santa-version
+   curl -sI https://api.hushmas.app/v1/health | grep -i santa-version
    ```
 
    It must name the new version. If it names the old one after the deployment finished, the
